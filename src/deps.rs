@@ -8,9 +8,10 @@
 //! before the `gcc` it requires at run time.
 
 use anyhow::{bail, Result};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::domain::package::relations::Requirement;
+use crate::domain::package::version::vercmp;
 use crate::recipe::Recipe;
 
 /// Resolve build order for `targets` given the set of installed packages.
@@ -131,6 +132,40 @@ pub(crate) fn resolve_target(
     }
     order.push(rec.clone());
     Ok(order)
+}
+
+/// Drop build-closure members that are already installed at the recipe's
+/// version or newer — the members `nawa deps` reports as still needed.
+///
+/// A member the seed rootfs ships at an OLDER version than the recipe is
+/// not satisfied: the build root must install the published archive, or
+/// every archive whose runtime requirement names a newer version fails to
+/// install and the whole subtree is rebuilt from source instead
+/// (faseela-repo run #914: seed base-files 0.4-9, published 0.4-16 —
+/// `deps` omitted base-files entirely, so its archive was never installed
+/// and systemd's install failed on `base-files>=0.4-12`, cascading through
+/// dbus, xfconf and the rest). A member with no recipe cannot be
+/// version-checked, so it stays listed (fail closed) rather than silently
+/// dropped. An installed version NEWER than the recipe is satisfied: this
+/// never requests a downgrade.
+pub(crate) fn retain_needing_install(
+    names: Vec<String>,
+    installed: &HashMap<String, String>,
+    known: &BTreeMap<String, Recipe>,
+) -> Vec<String> {
+    names
+        .into_iter()
+        .filter(|name| match installed.get(name) {
+            None => true,
+            Some(have) => match known.get(name) {
+                None => true,
+                Some(rec) => {
+                    let want = format!("{}-{}", rec.package.version, rec.package.rel);
+                    vercmp(have, &want) == std::cmp::Ordering::Less
+                }
+            },
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -358,6 +393,94 @@ mod tests {
         let order = resolve_target("mpfr", &set(&["gmp"]), &known).unwrap();
         assert_eq!(names(&order), vec!["mpfr"]);
         assert!(resolve_target("ghost", &set(&[]), &known).is_err());
+    }
+
+    #[test]
+    fn stale_installed_dependency_still_needs_install() {
+        // faseela-repo run #914: the seed rootfs ships base-files 0.4-9
+        // while the published recipe is 0.4-16. `nawa deps` treated the
+        // name as installed and never listed it, so its published archive
+        // was never installed and systemd's install failed on
+        // `base-files>=0.4-12`. The rel comparison is numeric: rel 9 < 16
+        // (a lexicographic compare would call "9" newer than "16").
+        fn rec_ver(name: &str, version: &str, rel: u32, deps: &[&str]) -> Recipe {
+            toml::from_str(&format!(
+                r#"
+                [package]
+                name = "{name}"
+                version = "{version}"
+                rel = {rel}
+
+                [depends]
+                build = [{}]
+
+                [build]
+                install = "true"
+                "#,
+                deps.iter()
+                    .map(|d| format!("{:?}", d))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))
+            .unwrap()
+        }
+        let known: BTreeMap<String, Recipe> = [
+            ("base-files", rec_ver("base-files", "0.4", 16, &[])),
+            ("systemd", rec_ver("systemd", "1", 1, &["base-files"])),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+        let installed: HashMap<String, String> = [("base-files".to_string(), "0.4-9".to_string())]
+            .into_iter()
+            .collect();
+        let names = retain_needing_install(
+            vec!["base-files".to_string(), "systemd".to_string()],
+            &installed,
+            &known,
+        );
+        assert_eq!(names, vec!["base-files", "systemd"]);
+    }
+
+    #[test]
+    fn installed_at_or_newer_than_recipe_is_satisfied() {
+        let known: BTreeMap<String, Recipe> = [("base-files".to_string(), rec("base-files", &[]))]
+            .into_iter()
+            .collect();
+        // rec() is version 1.0, rel 1
+        for (have, want) in [
+            ("1.0-1", Vec::<String>::new()),
+            ("1.0-2", Vec::<String>::new()),
+            ("1.1-1", Vec::<String>::new()),
+        ] {
+            let installed: HashMap<String, String> = [("base-files".to_string(), have.to_string())]
+                .into_iter()
+                .collect();
+            assert_eq!(
+                retain_needing_install(vec!["base-files".to_string()], &installed, &known),
+                want,
+                "installed {have} must not request a reinstall or downgrade"
+            );
+        }
+        // absent: still needed
+        assert_eq!(
+            retain_needing_install(vec!["base-files".to_string()], &HashMap::new(), &known),
+            vec!["base-files"]
+        );
+    }
+
+    #[test]
+    fn member_without_recipe_is_not_silently_dropped() {
+        // buildroot_order guarantees a recipe, but if one ever goes missing
+        // the member must stay listed (fail closed), not vanish from `deps`.
+        let known: BTreeMap<String, Recipe> = BTreeMap::new();
+        let installed: HashMap<String, String> = [("ghost".to_string(), "1.0-1".to_string())]
+            .into_iter()
+            .collect();
+        assert_eq!(
+            retain_needing_install(vec!["ghost".to_string()], &installed, &known),
+            vec!["ghost"]
+        );
     }
 
     #[test]

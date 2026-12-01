@@ -12,6 +12,7 @@ use crate::presentation::humanize::format_size;
 use crate::recipe;
 use anyhow::{bail, Result};
 use std::collections::BTreeSet;
+use std::collections::HashMap;
 use std::collections::HashSet;
 
 pub(crate) fn cmd_search(ctx: &Ctx, term: &str, glob: bool) -> Result<()> {
@@ -190,10 +191,18 @@ pub(crate) fn cmd_why(ctx: &Ctx, name: &str, tree: bool) -> Result<()> {
 
 pub(crate) fn cmd_deps(ctx: &Ctx, name: &str) -> Result<()> {
     let db = db::Db::new(&ctx.root);
-    let installed: HashSet<String> = db.installed()?.into_iter().map(|e| e.name).collect();
+    // installed `version-rel` per name: a member installed at an older
+    // version than its recipe still needs installing (see
+    // `deps::retain_needing_install`) — the seed rootfs predates the
+    // published repository, and a name-only "installed" check drops it.
+    let installed: HashMap<String, String> = db
+        .installed()?
+        .into_iter()
+        .map(|e| (e.name, format!("{}-{}", e.version, e.rel)))
+        .collect();
     let known = ctx.load_all()?;
     let Some(target) = known.get(name) else {
-        if installed.contains(name) {
+        if installed.contains_key(name) {
             return Ok(());
         }
         bail!(
@@ -207,7 +216,7 @@ pub(crate) fn cmd_deps(ctx: &Ctx, name: &str) -> Result<()> {
     // Keep dependency-first order so callers that import the archives one
     // by one never install a package before its run requirements.
     let mut names = crate::build::closure::buildroot_order(target, &known, false)?;
-    names.retain(|dependency| !installed.contains(dependency));
+    names = deps::retain_needing_install(names, &installed, &known);
     if !names.iter().any(|dependency| dependency == name) {
         names.push(name.to_string());
     }

@@ -402,6 +402,110 @@ fn deps_all_skips_installed_unless_include_installed() {
     let _ = fs::remove_dir_all(&scratch);
 }
 
+/// Regression (faseela-repo run #914): `nawa deps` treated a package the
+/// seed rootfs ships at an OLDER version as "installed" and never listed
+/// it, so its published archive was never installed and every dependent
+/// archive failed to install (systemd on `base-files>=0.4-12`, seed at
+/// 0.4-9, published 0.4-16). A dependency installed older than its recipe
+/// must be listed as still needed.
+#[test]
+fn deps_lists_dependency_installed_older_than_its_recipe() {
+    let scratch = std::env::temp_dir().join(format!("nawa-e2e-deps-stale-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&scratch);
+
+    let recipes = scratch.join("recipes");
+    // base-devel is always seeded into the build closure, so it needs a
+    // recipe even though nothing here builds against it.
+    for (name, content) in [
+        ("base-devel", "[package]\nname = \"base-devel\"\nversion = \"1.0\"\n\n[build]\ninstall = \"true\"\n"),
+        ("app", "[package]\nname = \"app\"\nversion = \"1.0\"\n\n[depends]\nbuild = [\"base-files\"]\n\n[build]\ninstall = \"true\"\n"),
+    ] {
+        let dir = recipes.join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("recipe.toml"), content).unwrap();
+    }
+    let write_base_files = |rel: u32| {
+        let dir = recipes.join("base-files");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("recipe.toml"),
+            format!(
+                "[package]\nname = \"base-files\"\nversion = \"0.4\"\nrel = {rel}\n\n[build]\ninstall = \"\"\"\nmkdir -p %{{pkgdir}}/usr/share\n\"\"\"\n"
+            ),
+        )
+        .unwrap();
+    };
+    write_base_files(9);
+
+    let root = scratch.join("rootfs");
+    fs::create_dir_all(&root).unwrap();
+    let builddir = scratch.join("build");
+
+    // install base-files 0.4-9 into the root, as the seed rootfs ships it
+    let out = nawa()
+        .args([
+            "--recipes",
+            recipes.to_str().unwrap(),
+            "--builddir",
+            builddir.to_str().unwrap(),
+            "build",
+            "base-files",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "build failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let archive = builddir.join("out/base-files-0.4-9.nawa.tar.zst");
+    assert!(
+        archive.is_file(),
+        "expected archive at {}",
+        archive.display()
+    );
+    let out = nawa()
+        .args([
+            "--root",
+            root.to_str().unwrap(),
+            "install",
+            archive.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "install failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // the recipe moves on to 0.4-16 while the root still has 0.4-9
+    write_base_files(16);
+
+    let out = nawa()
+        .args([
+            "--root",
+            root.to_str().unwrap(),
+            "--recipes",
+            recipes.to_str().unwrap(),
+            "deps",
+            "app",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "deps failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(
+        stdout.contains("base-files-0.4-16"),
+        "deps must list base-files 0.4-16 (installed 0.4-9 is stale), got:\n{stdout}"
+    );
+    let _ = fs::remove_dir_all(&scratch);
+}
+
 /// Regression: `build --install` must rebuild even when an archive with the
 /// same name-version-rel is already in out/ (recipe edited, version not bumped).
 #[test]
