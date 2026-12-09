@@ -201,22 +201,27 @@ fn assessment_lines(output: &str) -> Vec<&str> {
 }
 
 fn compare_assessments(root: &Path, config: &Path, blocked: bool) -> String {
-    let (plan, stderr, success) = run_with_config(root, config, &["system", "plan"]);
-    assert!(success, "{stderr}\n{plan}");
-    for args in [
-        vec!["upgrade", "--dry-run"],
-        vec!["upgrade", "--dry-run", "--force"],
-    ] {
-        let (upgrade, stderr, success) = run_with_config(root, config, &args);
-        assert_eq!(success, !blocked, "{stderr}\n{upgrade}");
-        assert_eq!(assessment_lines(&plan), assessment_lines(&upgrade));
-        if blocked {
-            assert!(
-                stderr.contains("assessment found incompatible state"),
-                "{stderr}"
-            );
-            assert!(!upgrade.contains("dry run — no changes made"), "{upgrade}");
-        }
+    // `system plan` is gone; the shared assessment is now compared between
+    // the plain and --force dry runs of `upgrade` itself.
+    let (plan, stderr, success) = run_with_config(root, config, &["upgrade", "--dry-run"]);
+    assert_eq!(success, !blocked, "{stderr}\n{plan}");
+    if blocked {
+        assert!(
+            stderr.contains("assessment found incompatible state"),
+            "{stderr}"
+        );
+        assert!(!plan.contains("dry run — no changes made"), "{plan}");
+    }
+    let (forced, stderr, success) =
+        run_with_config(root, config, &["upgrade", "--dry-run", "--force"]);
+    assert_eq!(success, !blocked, "{stderr}\n{forced}");
+    assert_eq!(assessment_lines(&plan), assessment_lines(&forced));
+    if blocked {
+        assert!(
+            stderr.contains("assessment found incompatible state"),
+            "{stderr}"
+        );
+        assert!(!forced.contains("dry run — no changes made"), "{forced}");
     }
     plan
 }
