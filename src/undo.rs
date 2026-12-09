@@ -21,6 +21,8 @@ pub(crate) enum UndoAction {
     /// The transaction removed it: reinstall the recorded artifact.
     Reinstall { digest: String },
     /// The step never committed: nothing to compensate.
+    // No plan step constructs this today (a no-op step is simply absent);
+    // kept so the action set stays complete for a plan that records one.
     #[allow(dead_code)]
     Nothing,
 }
@@ -34,6 +36,8 @@ pub(crate) struct UndoStep {
     pub before: Option<PackageState>,
     /// The after-state recorded by the original transaction (what undo
     /// expects to find on disk right now).
+    // Recorded for the history entry; the conflict check reads the
+    // history record's after-state, never this snapshot.
     #[allow(dead_code)]
     pub after: Option<PackageState>,
     /// Reason to restore (from the before-state).
@@ -255,11 +259,14 @@ fn order_steps(db: &crate::adapters::db::Db, steps: Vec<UndoStep>) -> Result<Vec
 /// Each step rechecks its preconditions under the exclusive db lock right
 /// before mutating. Returns the per-step outcomes for the history record.
 pub(crate) struct AppliedStep {
-    #[allow(dead_code)]
     pub package: String,
+    // Recorded for the history entry; callers only check `committed`
+    // (and `package` for the failure list).
     #[allow(dead_code)]
     pub action: StepAction,
     pub committed: bool,
+    // Recorded for the history entry; the failure message is reported
+    // from the local at the call site, never read back from this field.
     #[allow(dead_code)]
     pub failure: Option<String>,
 }

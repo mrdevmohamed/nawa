@@ -33,10 +33,11 @@ pub(crate) struct StepIntent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub precondition: Option<PackageState>,
     /// Desired identity after the mutation (absent = removed).
-    #[allow(dead_code)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<PackageState>,
     /// Content-addressed archive reference used by the step, when there is one.
+    // Written into the intent record for forensics; recovery keys on the
+    // target state, never this digest.
     #[allow(dead_code)]
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub artifact_sha256: String,

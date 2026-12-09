@@ -148,6 +148,8 @@ pub(crate) fn sig_path_for(file: &Path) -> PathBuf {
 pub(crate) struct SigFile {
     pub sig: Signature,
     pub embedded: VerifyingKey,
+    // The human-readable first line of the sig file; parsed for completeness,
+    // never displayed.
     #[allow(dead_code)]
     pub comment: String,
 }
