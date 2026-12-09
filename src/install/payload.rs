@@ -53,7 +53,7 @@ pub(crate) fn install_archive_payload(
     struct TmpGuard(PathBuf);
     impl Drop for TmpGuard {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            crate::adapters::pathutil::remove_dir_quietly(&self.0);
         }
     }
     let _tmp_guard = TmpGuard(tmp.clone());
@@ -169,7 +169,7 @@ pub(crate) fn install_archive_payload(
         tx.rollback();
         return Err(e);
     }
-    let _ = std::fs::remove_dir_all(&tmp);
+    crate::adapters::pathutil::remove_dir_quietly(&tmp);
     for (orig, new) in &diverted {
         crate::nawa_note!("installed {new} (local {orig} changed — merge manually)");
     }
@@ -231,8 +231,7 @@ pub(crate) fn install_archive_payload(
         return Err(e);
     }
     // The declared metadata is part of the entry too (see Db::save_pkginfo).
-    if let Err(e) = archive::read_pkginfo(archive_path)
-        .and_then(|raw| db.save_pkginfo(&name, &raw))
+    if let Err(e) = archive::read_pkginfo(archive_path).and_then(|raw| db.save_pkginfo(&name, &raw))
     {
         tx.rollback();
         return Err(e).context(format!("could not record the metadata of {name}"));
@@ -257,7 +256,7 @@ pub(crate) fn install_archive_payload(
         ("post_install", hooks.post_install.as_str())
     };
     if script.trim().is_empty() {
-        let _ = std::fs::remove_file(hook_status_path(&db, &name));
+        crate::adapters::pathutil::remove_file_quietly(hook_status_path(&db, &name));
     } else {
         run_tracked_hook(&db, &entry, label, script, root)?;
     }
@@ -290,9 +289,9 @@ impl Pkginfo {
     ) -> Self {
         let name = info.get("pkgname").cloned().unwrap_or_default();
         let version = info.get("pkgver").cloned().unwrap_or_default();
-        let rel: u32 = info.get("pkgrel").and_then(|v| v.parse().ok()).unwrap_or(1);
+        let rel: u32 = archive::pkginfo_uint(info, "pkgrel", 1);
         let arch = info.get("arch").cloned().unwrap_or_default();
-        let size: u64 = info.get("size").and_then(|v| v.parse().ok()).unwrap_or(0);
+        let size: u64 = archive::pkginfo_uint(info, "size", 0);
         let run = match &metadata.rundeps {
             crate::domain::package::metadata::RunDeps::Declared(deps) => deps.clone(),
             crate::domain::package::metadata::RunDeps::Unknown => Vec::new(),
@@ -373,7 +372,7 @@ fn check_file_conflicts(
         }
     }
     if !conflicts.is_empty() {
-        let _ = std::fs::remove_dir_all(tmp);
+        crate::adapters::pathutil::remove_dir_quietly(tmp);
         bail!(
             "file conflicts installing {}:\n  {}\n(use --force to override)",
             name,
@@ -560,7 +559,7 @@ pub(crate) fn copy_atomic(
         Ok(())
     })();
     if res.is_err() {
-        let _ = std::fs::remove_file(tmp);
+        crate::adapters::pathutil::remove_file_quietly(tmp);
     }
     res
 }
@@ -836,9 +835,8 @@ mod legacy_init_conflict_tests {
         let owners = db.file_owners().unwrap();
         let staged_files = vec!["/usr/bin/init".to_string()];
 
-        let error =
-            check_file_conflicts(&staged, &root, "systemd", &staged_files, &owners, &db)
-                .expect_err("ordinary installation must not take the legacy init entry point");
+        let error = check_file_conflicts(&staged, &root, "systemd", &staged_files, &owners, &db)
+            .expect_err("ordinary installation must not take the legacy init entry point");
 
         assert!(error.to_string().contains("/usr/bin/init"));
         assert!(error.to_string().contains("runit-services"));
@@ -846,6 +844,6 @@ mod legacy_init_conflict_tests {
             std::fs::read_link(&root_init).unwrap(),
             PathBuf::from("/usr/bin/runit")
         );
-        let _ = std::fs::remove_dir_all(base);
+        crate::adapters::pathutil::remove_dir_quietly(base);
     }
 }

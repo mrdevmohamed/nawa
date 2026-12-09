@@ -13,7 +13,7 @@ use crate::install::payload::save_undo;
 use crate::install::previous::{resolve_previous, synthesize_entry};
 use crate::install::{
     inspect_archive_state, install_archive, install_archive_from_index_proof,
-    install_archive_pinned, FileJournalId, InstallOpts,
+    install_archive_pinned, FileJournalId, IndexProofOpts, InstallOpts,
 };
 
 pub(crate) fn rollback(name: &str, root: &Path) -> Result<()> {
@@ -184,11 +184,18 @@ fn install_restore_source(
             install_archive_from_index_proof(
                 &object,
                 root,
-                false,
-                &digest,
-                crate::adapters::db::InstallReason::Keep,
-                None,
-                file_journal,
+                InstallOpts {
+                    force: false,
+                    allow_unsigned: false,
+                    key: None,
+                    reason: crate::adapters::db::InstallReason::Keep,
+                    pinned_sha: None,
+                    file_journal,
+                },
+                IndexProofOpts {
+                    expected_sha256: &digest,
+                    proof: None,
+                },
             ),
             "signed-index proof re-verified".to_string(),
         ),

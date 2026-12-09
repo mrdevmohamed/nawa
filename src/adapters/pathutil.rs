@@ -97,6 +97,21 @@ pub(crate) fn is_archive_arg(arg: &str) -> bool {
     arg.ends_with(".nawa.tar.zst") || arg.contains('/')
 }
 
+/// Best-effort file removal for cleanup: the file is usually already gone.
+/// Failures are ignored by design — the only contract is "the file should
+/// not be there afterwards". Two helpers (not one dispatching helper) so a
+/// call site keeps its exact semantics: removing a file never deletes a
+/// directory tree, and vice versa.
+pub(crate) fn remove_file_quietly(path: impl AsRef<Path>) {
+    let _ = std::fs::remove_file(path);
+}
+
+/// Best-effort directory-tree removal for cleanup. Same contract as
+/// [`remove_file_quietly`].
+pub(crate) fn remove_dir_quietly(path: impl AsRef<Path>) {
+    let _ = std::fs::remove_dir_all(path);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

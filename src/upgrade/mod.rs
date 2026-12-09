@@ -82,10 +82,7 @@ fn upgrade_inner(
     }
 
     // --yes authorizes only the ordinary package upgrade.
-    crate::presentation::confirm::confirm(
-        "nawa: proceed with the package upgrades?",
-        opts.yes,
-    )?;
+    crate::presentation::confirm::confirm("nawa: proceed with the package upgrades?", opts.yes)?;
     apply_plan(root, &open, &plan, opts)
 }
 
@@ -400,17 +397,24 @@ fn apply_plan(
                 install::install_archive_from_index_proof(
                     &src,
                     root,
-                    opts.force,
-                    &re.sha256,
-                    reason,
-                    Some(install::IndexProof {
-                        index_bytes: Some(&open.index_bytes),
-                        index_signature: open.index_signature.as_deref(),
-                        signer_public: open.signer_public.as_deref(),
-                        repo_id: None,
-                        metadata: metadata.as_ref(),
-                    }),
-                    file_journal,
+                    install::InstallOpts {
+                        force: opts.force,
+                        allow_unsigned: false,
+                        key: None,
+                        reason,
+                        pinned_sha: None,
+                        file_journal,
+                    },
+                    install::IndexProofOpts {
+                        expected_sha256: &re.sha256,
+                        proof: Some(install::IndexProof {
+                            index_bytes: Some(&open.index_bytes),
+                            index_signature: open.index_signature.as_deref(),
+                            signer_public: open.signer_public.as_deref(),
+                            repo_id: None,
+                            metadata: metadata.as_ref(),
+                        }),
+                    },
                 )
             } else {
                 install::install_archive_pinned(

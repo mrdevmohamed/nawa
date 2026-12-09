@@ -280,7 +280,7 @@ pub(crate) fn build(rec: &Recipe, opts: &BuildOpts) -> Result<BuildResult> {
     // must not outlive the rules that produced it
     for suffix in slim::SUFFIXES {
         let stale = slim::subpackage_file(name, suffix, &rec.package.version, rec.package.rel);
-        let _ = std::fs::remove_file(outdir.join(stale));
+        crate::adapters::pathutil::remove_file_quietly(outdir.join(stale));
     }
 
     // ---- collect staged files, lint, archive -------------------------------
@@ -314,7 +314,7 @@ pub(crate) fn build(rec: &Recipe, opts: &BuildOpts) -> Result<BuildResult> {
     // v1/v2 assembly cleanup: the extract-per-build root is per-build
     // scratch; a layered root is only the empty mountpoint
     if let Some(root) = &assembled {
-        let _ = std::fs::remove_dir_all(&root.dir);
+        crate::adapters::pathutil::remove_dir_quietly(&root.dir);
     }
 
     crate::nawa_success!(
@@ -540,7 +540,7 @@ mod wipe_tests {
     #[test]
     fn wipe_removes_mode_000_and_read_only_trees() {
         let root = std::env::temp_dir().join(format!("nawa-wipe-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        crate::adapters::pathutil::remove_dir_quietly(&root);
         let hidden = root.join("sb/layer-work/work/index");
         std::fs::create_dir_all(&hidden).unwrap();
         std::fs::write(hidden.join("f"), b"x").unwrap();
@@ -585,7 +585,7 @@ mod installed_sonames_tests {
     #[test]
     fn sonames_map_libs_to_their_owners() {
         let root = std::env::temp_dir().join(format!("nawa-sonames-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        crate::adapters::pathutil::remove_dir_quietly(&root);
         let db = Db::new(&root);
         db.add(
             &entry("hello"),
@@ -617,6 +617,6 @@ mod installed_sonames_tests {
         );
         assert_eq!(map.len(), 2, "only lib sonames, owners correct: {map:?}");
 
-        let _ = std::fs::remove_dir_all(&root);
+        crate::adapters::pathutil::remove_dir_quietly(&root);
     }
 }

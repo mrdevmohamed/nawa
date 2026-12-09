@@ -173,7 +173,7 @@ pub(crate) fn build_toolchain_identity(
             let (cargo_home, cwd) = match isolated_cargo_paths(&probe_root) {
                 Ok(paths) => paths,
                 Err(e) => {
-                    let _ = std::fs::remove_dir_all(&probe_root);
+                    crate::adapters::pathutil::remove_dir_quietly(&probe_root);
                     return Err(e);
                 }
             };
@@ -185,8 +185,8 @@ pub(crate) fn build_toolchain_identity(
                 .env("CARGO_HOME", &cargo_home)
                 .output()
                 .with_context(|| format!("query {name} version using the fetch PATH"));
-            let _ = std::fs::remove_dir_all(&cwd);
-            let _ = std::fs::remove_dir_all(&probe_root);
+            crate::adapters::pathutil::remove_dir_quietly(&cwd);
+            crate::adapters::pathutil::remove_dir_quietly(&probe_root);
             result?
         } else {
             // Go does not consume Cargo config; use an empty cwd without
@@ -205,7 +205,7 @@ pub(crate) fn build_toolchain_identity(
                 .env("PATH", fetch_path())
                 .output()
                 .with_context(|| format!("query {name} version using the fetch PATH"));
-            let _ = std::fs::remove_dir_all(&cwd);
+            crate::adapters::pathutil::remove_dir_quietly(&cwd);
             result?
         };
         if !output.status.success() {
@@ -243,7 +243,7 @@ mod timeout_tests {
     fn timeout_kills_descendant_that_keeps_stdout_open_after_shell_exit() {
         let pid_file =
             std::env::temp_dir().join(format!("nawa-fetch-descendant-{}", std::process::id()));
-        let _ = std::fs::remove_file(&pid_file);
+        crate::adapters::pathutil::remove_file_quietly(&pid_file);
         let script = "sleep 30 & echo $! > \"$1\"; exit 0";
         let mut child = std::process::Command::new("bash")
             .args(["-c", script, "nawa-fetch-timeout-test"])
@@ -281,7 +281,7 @@ mod timeout_tests {
             }
             std::thread::sleep(Duration::from_millis(25));
         }
-        let _ = std::fs::remove_file(&pid_file);
+        crate::adapters::pathutil::remove_file_quietly(&pid_file);
         assert!(
             terminated,
             "the background descendant {pid} survived timeout"
@@ -299,7 +299,7 @@ mod resolver_path_tests {
             std::process::id(),
             crate::adapters::unique::next()
         ));
-        let _ = std::fs::remove_dir_all(&root);
+        crate::adapters::pathutil::remove_dir_quietly(&root);
         std::fs::create_dir_all(root.join("etc")).unwrap();
         root
     }
@@ -317,7 +317,7 @@ mod resolver_path_tests {
             inside,
             PathBuf::from("/run/systemd/resolve/stub-resolv.conf")
         );
-        let _ = std::fs::remove_dir_all(root);
+        crate::adapters::pathutil::remove_dir_quietly(root);
     }
 
     #[test]
@@ -326,7 +326,7 @@ mod resolver_path_tests {
         std::os::unix::fs::symlink("../run/resolv.conf", root.join("etc/resolv.conf")).unwrap();
         let inside = resolver_target_inside(&root, "resolv.conf").unwrap();
         assert_eq!(inside, PathBuf::from("/run/resolv.conf"));
-        let _ = std::fs::remove_dir_all(root);
+        crate::adapters::pathutil::remove_dir_quietly(root);
     }
 
     #[test]
@@ -335,7 +335,7 @@ mod resolver_path_tests {
         std::fs::write(root.join("etc/resolv.conf"), b"nameserver 127.0.0.1\n").unwrap();
         let inside = resolver_target_inside(&root, "resolv.conf").unwrap();
         assert_eq!(inside, PathBuf::from("/etc/resolv.conf"));
-        let _ = std::fs::remove_dir_all(root);
+        crate::adapters::pathutil::remove_dir_quietly(root);
     }
 
     #[test]
@@ -355,7 +355,7 @@ mod resolver_path_tests {
         let inside = resolver_target_inside(&root, "resolv.conf").unwrap();
         assert_eq!(inside, PathBuf::from("/run/systemd/resolve/resolv.conf"));
         assert!(root.join(inside.strip_prefix("/").unwrap()).is_file());
-        let _ = std::fs::remove_dir_all(root);
+        crate::adapters::pathutil::remove_dir_quietly(root);
     }
 
     #[test]
@@ -366,7 +366,7 @@ mod resolver_path_tests {
         let error =
             resolver_target_inside(&root, "resolv.conf").expect_err("symlink loop must fail");
         assert!(error.to_string().contains("exceeds 40 links"), "{error}");
-        let _ = std::fs::remove_dir_all(root);
+        crate::adapters::pathutil::remove_dir_quietly(root);
     }
 
     #[test]
@@ -379,7 +379,7 @@ mod resolver_path_tests {
             error.to_string().contains("escapes the sandbox root"),
             "{error}"
         );
-        let _ = std::fs::remove_dir_all(root);
+        crate::adapters::pathutil::remove_dir_quietly(root);
     }
 }
 

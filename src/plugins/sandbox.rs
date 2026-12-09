@@ -26,7 +26,7 @@ pub(super) struct WorkDir(PathBuf);
 
 impl Drop for WorkDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        crate::adapters::pathutil::remove_dir_quietly(&self.0);
     }
 }
 

@@ -76,7 +76,7 @@ pub(crate) fn check_index_freshness(
             let recorded = std::fs::write(&part, gen.to_string())
                 .and_then(|()| std::fs::rename(&part, &seen_path));
             if recorded.is_err() {
-                let _ = std::fs::remove_file(&part);
+                crate::adapters::pathutil::remove_file_quietly(&part);
             }
         }
     }
@@ -105,8 +105,7 @@ pub(crate) fn check_archive_matches_index(
     re: &repo::RepoEntry,
     strict_v2: bool,
 ) -> Result<()> {
-    let raw = crate::adapters::archive::read_pkginfo(archive)?;
-    let info = crate::adapters::archive::parse_pkginfo(&raw)?;
+    let info = crate::adapters::archive::load_pkginfo_map(archive)?;
     let get = |k: &str| info.get(k).cloned().unwrap_or_default();
     let rel: u32 = match info.get("pkgrel") {
         Some(raw) => match raw.parse::<u32>() {

@@ -22,7 +22,7 @@ impl VerifiedSnapshot {
 
 impl Drop for VerifiedSnapshot {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+        crate::adapters::pathutil::remove_file_quietly(&self.path);
     }
 }
 
@@ -50,7 +50,7 @@ fn remove_stale_snapshots(dir: &Path) {
             continue;
         };
         if pid != me && !Path::new(&format!("/proc/{pid}")).exists() {
-            let _ = std::fs::remove_file(entry.path());
+            crate::adapters::pathutil::remove_file_quietly(entry.path());
         }
     }
 }

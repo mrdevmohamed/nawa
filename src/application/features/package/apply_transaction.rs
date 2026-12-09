@@ -376,11 +376,7 @@ fn install_one(
                 details.allow_unsigned,
             )?;
         }
-        let info = crate::adapters::archive::parse_pkginfo(
-            &crate::adapters::archive::read_pkginfo(archive)?,
-        )?;
-        let metadata = crate::domain::package::metadata::PkgMetadata::from_pkginfo_map(&info)
-            .map_err(anyhow::Error::msg)?;
+        let metadata = crate::adapters::archive::load_pkginfo(archive)?;
         let relations = metadata
             .relations
             .as_ref()
@@ -533,11 +529,18 @@ fn install_one(
             install::install_archive_from_index_proof(
                 archive,
                 &ctx.root,
-                details.force,
-                expected,
-                effective_reason,
-                proof,
-                file_journal,
+                install::InstallOpts {
+                    force: details.force,
+                    allow_unsigned: false,
+                    key: None,
+                    reason: effective_reason,
+                    pinned_sha: None,
+                    file_journal,
+                },
+                install::IndexProofOpts {
+                    expected_sha256: expected,
+                    proof,
+                },
             )
         }
         pinned => {
@@ -575,8 +578,7 @@ fn install_one(
 
 /// The package name inside an archive (from .PKGINFO), when readable.
 pub(crate) fn archive_name_of(archive: &Path) -> Option<String> {
-    let raw = crate::adapters::archive::read_pkginfo(archive).ok()?;
-    let info = crate::adapters::archive::parse_pkginfo(&raw).ok()?;
+    let info = crate::adapters::archive::load_pkginfo_map(archive).ok()?;
     info.get("pkgname").cloned()
 }
 

@@ -235,10 +235,7 @@ pub(crate) fn install_plan_with_binaries(
                     rec: known
                         .get(&item.name)
                         .ok_or_else(|| {
-                            anyhow::anyhow!(
-                                "resolved recipe candidate {} has no recipe",
-                                item.name
-                            )
+                            anyhow::anyhow!("resolved recipe candidate {} has no recipe", item.name)
                         })?
                         .clone(),
                     why: item.why,
@@ -293,9 +290,7 @@ fn candidate_of(rec: &Recipe) -> Result<Candidate> {
         Some(caps) => {
             let normalized = crate::domain::package::metadata::normalize_provides(&caps.provides)
                 .map_err(anyhow::Error::msg)
-                .with_context(|| {
-                    format!("recipe {} has invalid capabilities", rec.package.name)
-                })?;
+                .with_context(|| format!("recipe {} has invalid capabilities", rec.package.name))?;
             Provides::parse_all(&normalized)
                 .map_err(anyhow::Error::msg)
                 .with_context(|| {

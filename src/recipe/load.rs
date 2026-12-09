@@ -3,15 +3,13 @@
 use anyhow::{bail, Result};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use walkdir;
 
 use super::model::*;
 
 pub(crate) fn load_all(root: &Path) -> Result<BTreeMap<String, Recipe>> {
     let mut map = BTreeMap::new();
-    for entry in walkdir::WalkDir::new(root)
+    for entry in crate::adapters::fswalk::entries_sorted_ok(root)
         .into_iter()
-        .filter_map(|e| e.ok())
         .filter(|e| e.file_name() == "recipe.toml")
     {
         let rec = Recipe::load(entry.path())?;
@@ -35,9 +33,8 @@ pub(crate) fn load_by_name(root: &Path, name: &str) -> Result<Recipe> {
 /// Load one recipe by name and also report where its `recipe.toml` lives
 /// (single walk — `load_by_name` drops the path).
 pub(crate) fn locate(root: &Path, name: &str) -> Result<(Recipe, PathBuf)> {
-    for entry in walkdir::WalkDir::new(root)
+    for entry in crate::adapters::fswalk::entries_sorted_ok(root)
         .into_iter()
-        .filter_map(|e| e.ok())
         .filter(|e| e.file_name() == "recipe.toml")
     {
         let rec = Recipe::load(entry.path())?;

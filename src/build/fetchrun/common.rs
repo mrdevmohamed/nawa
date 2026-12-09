@@ -393,7 +393,7 @@ pub(crate) fn publish_entry(temp: &Path, entry: &Path) -> Result<()> {
     };
 
     // children first, every one of them
-    for e in WalkDir::new(temp).into_iter().filter_map(|e| e.ok()) {
+    for e in crate::adapters::fswalk::entries_sorted_ok(temp) {
         if e.depth() == 0 {
             continue;
         }
@@ -432,7 +432,7 @@ pub(crate) fn cleanup_failed_populate(dir: &Path) {
         let mode = if e.file_type().is_dir() { 0o755 } else { 0o644 };
         let _ = std::fs::set_permissions(e.path(), std::fs::Permissions::from_mode(mode));
     }
-    let _ = std::fs::remove_dir_all(dir);
+    crate::adapters::pathutil::remove_dir_quietly(dir);
 }
 
 /// Copy a published cache entry into the per-build view (§11: never
@@ -441,7 +441,7 @@ pub(crate) fn cleanup_failed_populate(dir: &Path) {
 /// entry is 0444/0555, and `fs::copy` would carry those bits).
 pub(crate) fn copy_into_view(entry: &Path, view: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    for e in WalkDir::new(entry).into_iter().filter_map(|e| e.ok()) {
+    for e in crate::adapters::fswalk::entries_sorted_ok(entry) {
         let rel = e.path().strip_prefix(entry).unwrap_or(Path::new(""));
         // the publication marker is cache metadata, not module-cache
         // content (§11): it stays in the entry, never in the build view

@@ -96,12 +96,8 @@ pub(crate) fn remove(root: &Path, group_id: &str) -> Result<()> {
 pub(crate) fn load_all(root: &Path) -> Result<Vec<MembershipRecord>> {
     let dir = installed_dir(root);
     let mut out = Vec::new();
-    let rd = match std::fs::read_dir(&dir) {
-        Ok(rd) => rd,
-        Err(_) => return Ok(out),
-    };
-    let mut ids: Vec<String> = rd
-        .filter_map(|e| e.ok())
+    let mut ids: Vec<String> = crate::adapters::fswalk::read_dir_ok(&dir)
+        .into_iter()
         .filter_map(|e| {
             let n = e.file_name().to_string_lossy().to_string();
             n.strip_suffix(".toml").map(str::to_string)

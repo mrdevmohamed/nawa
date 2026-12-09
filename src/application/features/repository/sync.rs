@@ -110,15 +110,14 @@ pub(crate) fn sync(root: &Path, repo_ref: &RepoRef, dest: &Path, opts: &SyncOpts
     let pid = std::process::id();
     let staging = parent.join(format!(".{name}.sync-{pid}"));
     let old = parent.join(format!(".{name}.old-{pid}"));
-    let _ = std::fs::remove_dir_all(&staging);
-    let _ = std::fs::remove_dir_all(&old);
+    crate::adapters::pathutil::remove_dir_quietly(&staging);
+    crate::adapters::pathutil::remove_dir_quietly(&old);
 
     let result = (|| -> Result<usize> {
         fetch::extract_source_archive(verified_tarball, &staging)?;
         // an archive without a single recipe must never replace a working tree
-        let n = walkdir::WalkDir::new(&staging)
+        let n = crate::adapters::fswalk::entries_sorted_ok(&staging)
             .into_iter()
-            .filter_map(|e| e.ok())
             .filter(|e| e.file_name() == "recipe.toml")
             .count();
         if n == 0 {
@@ -143,11 +142,11 @@ pub(crate) fn sync(root: &Path, repo_ref: &RepoRef, dest: &Path, opts: &SyncOpts
     let count = match result {
         Ok(n) => n,
         Err(e) => {
-            let _ = std::fs::remove_dir_all(&staging);
+            crate::adapters::pathutil::remove_dir_quietly(&staging);
             return Err(e);
         }
     };
-    let _ = std::fs::remove_dir_all(&old);
+    crate::adapters::pathutil::remove_dir_quietly(&old);
 
     if let Some(dir) = rev_path.parent() {
         create_managed_dirs(dir).with_context(|| format!("create {}", dir.display()))?;

@@ -198,12 +198,12 @@ fn refresh_remote_index(url: &str, cache: &Path) -> Result<bool> {
         Err(e)
             if crate::presentation::diag::has_io_kind(&e, std::io::ErrorKind::PermissionDenied) =>
         {
-            let _ = std::fs::remove_file(cache.join("index.toml.part"));
+            crate::adapters::pathutil::remove_file_quietly(cache.join("index.toml.part"));
             crate::nawa_warn!("repository cache is not writable; using cached index");
             Ok(true)
         }
         Err(e) => {
-            let _ = std::fs::remove_file(cache.join("index.toml.part"));
+            crate::adapters::pathutil::remove_file_quietly(cache.join("index.toml.part"));
             crate::nawa_warn!(
                 "cannot reach {url} ({}); using cached index",
                 e.root_cause()
@@ -228,12 +228,12 @@ fn refresh_remote_signature(
             std::fs::rename(&sig_part, &sig_path)?;
         }
         Ok(false) => {
-            let _ = std::fs::remove_file(&sig_part);
-            let _ = std::fs::remove_file(&sig_path);
+            crate::adapters::pathutil::remove_file_quietly(&sig_part);
+            crate::adapters::pathutil::remove_file_quietly(&sig_path);
             crate::nawa_note!("remote repo publishes no index signature");
         }
         Err(e) if sig_path.exists() => {
-            let _ = std::fs::remove_file(&sig_part);
+            crate::adapters::pathutil::remove_file_quietly(&sig_part);
             if !index_refresh_unavailable {
                 crate::nawa_warn!(
                     "cannot refresh repository signature; using cached signature ({})",
@@ -242,7 +242,7 @@ fn refresh_remote_signature(
             }
         }
         Err(e) => {
-            let _ = std::fs::remove_file(&sig_part);
+            crate::adapters::pathutil::remove_file_quietly(&sig_part);
             if !index_refresh_unavailable {
                 crate::nawa_note_stderr!("repository signature unavailable ({})", e.root_cause());
             }
@@ -406,11 +406,11 @@ pub(crate) fn fetch_entry(
                             .with_context(|| format!("activate {}", sig_dest.display()))?;
                     }
                     Ok(false) => {
-                        let _ = std::fs::remove_file(&sig_part);
-                        let _ = std::fs::remove_file(&sig_dest);
+                        crate::adapters::pathutil::remove_file_quietly(&sig_part);
+                        crate::adapters::pathutil::remove_file_quietly(&sig_dest);
                     }
                     Err(e) => {
-                        let _ = std::fs::remove_file(&sig_part);
+                        crate::adapters::pathutil::remove_file_quietly(&sig_part);
                         if !sig_dest.exists() {
                             return Err(e).with_context(|| {
                                 format!("could not fetch signature for {}", re.file)

@@ -406,11 +406,18 @@ fn restore_object(
             crate::install::install_archive_from_index_proof(
                 object,
                 root,
-                false,
-                digest,
-                reason,
-                None,
-                file_journal,
+                crate::install::InstallOpts {
+                    force: false,
+                    allow_unsigned: false,
+                    key: None,
+                    reason,
+                    pinned_sha: None,
+                    file_journal,
+                },
+                crate::install::IndexProofOpts {
+                    expected_sha256: digest,
+                    proof: None,
+                },
             )?;
             Ok(())
         }

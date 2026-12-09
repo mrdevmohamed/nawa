@@ -191,7 +191,7 @@ pub(crate) fn extract_source_archive_stripped(
             .with_context(|| format!("open rewritten tar {}", tmp.display()))?;
         unpack_tar_stream(f, dest)
     });
-    let _ = std::fs::remove_file(&tmp);
+    crate::adapters::pathutil::remove_file_quietly(&tmp);
     extracted
 }
 

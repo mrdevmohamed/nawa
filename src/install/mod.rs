@@ -106,6 +106,17 @@ pub(crate) struct InstallOpts<'a> {
     pub file_journal: Option<journal::FileJournalId>,
 }
 
+/// Options for [`install_archive_from_index_proof`] beyond the shared
+/// [`InstallOpts`]: the expected digest (rechecked immediately before
+/// extraction) plus the proof bundle. Kept separate — with
+/// `expected_sha256` required rather than `Option` — because the pinned
+/// path never takes these, so they must not become `Option` fields the
+/// pinned path would silently ignore.
+pub(crate) struct IndexProofOpts<'a> {
+    pub expected_sha256: &'a str,
+    pub proof: Option<IndexProof<'a>>,
+}
+
 /// [`install_archive`] for an archive that a repository index already
 /// described. With `pinned_sha` the snapshot must hash to the index
 /// digest, so the bytes whose detached signature is checked are provably the
@@ -165,12 +176,21 @@ pub(crate) fn install_archive_pinned(
 pub(crate) fn install_archive_from_index_proof(
     archive_path: &Path,
     root: &Path,
-    force: bool,
-    expected_sha256: &str,
-    reason: crate::adapters::db::InstallReason,
-    proof: Option<IndexProof<'_>>,
-    file_journal: Option<journal::FileJournalId>,
+    opts: InstallOpts<'_>,
+    proof_opts: IndexProofOpts<'_>,
 ) -> Result<Entry> {
+    // This path never verifies a detached signature, so `allow_unsigned`,
+    // `key` and `pinned_sha` are ignored by construction.
+    let InstallOpts {
+        force,
+        reason,
+        file_journal,
+        ..
+    } = opts;
+    let IndexProofOpts {
+        expected_sha256,
+        proof,
+    } = proof_opts;
     let snapshot_dir = root.join(".nawa");
     let snapshot = crate::fetch::snapshot_file(archive_path, Some(expected_sha256), &snapshot_dir)?;
     // B3 chain §6 rule 3: after the digest verifies, compare every solved
@@ -178,13 +198,9 @@ pub(crate) fn install_archive_from_index_proof(
     // `.PKGINFO`. A mismatch is refused — never silently prefer one side.
     // Read from the *snapshot* (the exact verified bytes), not the source path.
     if let Some(expected) = proof.as_ref().and_then(|p| p.metadata) {
-        let raw = archive::read_pkginfo(snapshot.path()).with_context(|| {
+        let from_archive = archive::load_pkginfo(snapshot.path()).with_context(|| {
             format!("read .PKGINFO from verified {}", snapshot.path().display())
         })?;
-        let info = archive::parse_pkginfo(&raw).context("parse archive package metadata")?;
-        let from_archive = crate::domain::package::metadata::PkgMetadata::from_pkginfo_map(&info)
-            .map_err(anyhow::Error::msg)
-            .context("normalize archive .PKGINFO metadata")?;
         crate::domain::package::metadata::check_chain(expected, &from_archive)
             .map_err(anyhow::Error::msg)
             .with_context(|| {
@@ -240,9 +256,8 @@ pub(crate) fn inspect_archive_state(
     reason: crate::adapters::db::InstallReason,
     previous: Option<&Entry>,
 ) -> Result<crate::transaction::history::PackageState> {
-    let raw = archive::read_pkginfo(archive_path)
+    let info = archive::load_pkginfo_map(archive_path)
         .with_context(|| format!("read package metadata from {}", archive_path.display()))?;
-    let info = archive::parse_pkginfo(&raw).context("parse archive package metadata")?;
     let name = info.get("pkgname").cloned().unwrap_or_default();
     let version = info.get("pkgver").cloned().unwrap_or_default();
     crate::adapters::db::check_name(&name)?;
@@ -333,12 +348,7 @@ mod tests {
 
         for name in ["nawa", "glibc"] {
             let owned_file = format!("/usr/bin/{name}");
-            let package = make_pkg(
-                &base,
-                name,
-                "1.0",
-                &[(owned_file.as_str(), b"protected")],
-            );
+            let package = make_pkg(&base, name, "1.0", &[(owned_file.as_str(), b"protected")]);
             install_archive(
                 &package,
                 &root,
@@ -356,7 +366,6 @@ mod tests {
             );
             assert!(Db::new(&root).entry(name).unwrap().is_some());
             assert!(root.join(owned_file.trim_start_matches('/')).is_file());
-
         }
 
         let _ = std::fs::remove_dir_all(&base);
@@ -390,17 +399,24 @@ mod tests {
         install_archive_from_index_proof(
             &archive_path,
             &root,
-            false,
-            &digest,
-            crate::adapters::db::InstallReason::Explicit,
-            Some(IndexProof {
-                index_bytes: None,
-                index_signature: None,
-                signer_public: None,
-                repo_id: None,
-                metadata: Some(&matching),
-            }),
-            None,
+            InstallOpts {
+                force: false,
+                allow_unsigned: false,
+                key: None,
+                reason: crate::adapters::db::InstallReason::Explicit,
+                pinned_sha: None,
+                file_journal: None,
+            },
+            IndexProofOpts {
+                expected_sha256: &digest,
+                proof: Some(IndexProof {
+                    index_bytes: None,
+                    index_signature: None,
+                    signer_public: None,
+                    repo_id: None,
+                    metadata: Some(&matching),
+                }),
+            },
         )
         .unwrap();
         assert!(Db::new(&root).entry("demo").unwrap().is_some());
@@ -416,17 +432,24 @@ mod tests {
         let error = install_archive_from_index_proof(
             &archive_path,
             &other_root,
-            false,
-            &digest,
-            crate::adapters::db::InstallReason::Explicit,
-            Some(IndexProof {
-                index_bytes: None,
-                index_signature: None,
-                signer_public: None,
-                repo_id: None,
-                metadata: Some(&mismatching),
-            }),
-            None,
+            InstallOpts {
+                force: false,
+                allow_unsigned: false,
+                key: None,
+                reason: crate::adapters::db::InstallReason::Explicit,
+                pinned_sha: None,
+                file_journal: None,
+            },
+            IndexProofOpts {
+                expected_sha256: &digest,
+                proof: Some(IndexProof {
+                    index_bytes: None,
+                    index_signature: None,
+                    signer_public: None,
+                    repo_id: None,
+                    metadata: Some(&mismatching),
+                }),
+            },
         )
         .unwrap_err();
         assert!(
@@ -783,7 +806,10 @@ mod tests {
             &base,
             "srv",
             "1.0",
-            &[("/etc/state.conf", b"placeholder\n"), ("/usr/bin/srv", b"bin1")],
+            &[
+                ("/etc/state.conf", b"placeholder\n"),
+                ("/usr/bin/srv", b"bin1"),
+            ],
         );
         let v2 = make_pkg(&base, "srv", "2.0", &[("/usr/bin/srv", b"bin2")]);
         install_archive(
@@ -2131,17 +2157,24 @@ mod tests {
         install_archive_from_index_proof(
             &archive,
             &root,
-            false,
-            &re.sha256,
-            crate::adapters::db::InstallReason::Explicit,
-            Some(crate::install::IndexProof {
-                index_bytes: Some(&index_bytes),
-                index_signature: sig_bytes.as_deref(),
-                signer_public: Some(&signer_pub),
-                repo_id: Some("local-test"),
-                metadata: None,
-            }),
-            None,
+            InstallOpts {
+                force: false,
+                allow_unsigned: false,
+                key: None,
+                reason: crate::adapters::db::InstallReason::Explicit,
+                pinned_sha: None,
+                file_journal: None,
+            },
+            IndexProofOpts {
+                expected_sha256: &re.sha256,
+                proof: Some(crate::install::IndexProof {
+                    index_bytes: Some(&index_bytes),
+                    index_signature: sig_bytes.as_deref(),
+                    signer_public: Some(&signer_pub),
+                    repo_id: Some("local-test"),
+                    metadata: None,
+                }),
+            },
         )
         .unwrap();
         let before = Db::new(&root).entry("demo").unwrap().unwrap();
@@ -2232,17 +2265,24 @@ mod tests {
         install_archive_from_index_proof(
             &archive,
             &root,
-            false,
-            &re.sha256,
-            crate::adapters::db::InstallReason::Explicit,
-            Some(crate::install::IndexProof {
-                index_bytes: Some(&index_bytes),
-                index_signature: sig_bytes.as_deref(),
-                signer_public: Some(&signer_pub),
-                repo_id: Some("local-test"),
-                metadata: None,
-            }),
-            None,
+            InstallOpts {
+                force: false,
+                allow_unsigned: false,
+                key: None,
+                reason: crate::adapters::db::InstallReason::Explicit,
+                pinned_sha: None,
+                file_journal: None,
+            },
+            IndexProofOpts {
+                expected_sha256: &re.sha256,
+                proof: Some(crate::install::IndexProof {
+                    index_bytes: Some(&index_bytes),
+                    index_signature: sig_bytes.as_deref(),
+                    signer_public: Some(&signer_pub),
+                    repo_id: Some("local-test"),
+                    metadata: None,
+                }),
+            },
         )
         .unwrap();
 

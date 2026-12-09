@@ -181,11 +181,7 @@ pub(crate) fn pending_steps(root: &Path, tx: u64) -> Result<Vec<(u32, StepIntent
 pub(crate) fn journaled_transactions(root: &Path) -> Result<Vec<u64>> {
     let dir = super::history::history_dir(root).join("journal");
     let mut out = Vec::new();
-    let rd = match std::fs::read_dir(&dir) {
-        Ok(rd) => rd,
-        Err(_) => return Ok(out),
-    };
-    for e in rd.filter_map(|e| e.ok()) {
+    for e in crate::adapters::fswalk::read_dir_ok(&dir) {
         let n = e.file_name().to_string_lossy().to_string();
         if let Some(id) = e.path().is_dir().then(|| n.parse::<u64>().ok()).flatten() {
             out.push(id);

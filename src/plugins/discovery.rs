@@ -84,12 +84,8 @@ pub(crate) fn discover(root_user: bool) -> Result<Vec<Discovered>> {
             // because it is discoverable (roadmap §6.3)
             continue;
         }
-        let rd = match std::fs::read_dir(&dir) {
-            Ok(rd) => rd,
-            Err(_) => continue,
-        };
-        let mut entries: Vec<PathBuf> = rd
-            .filter_map(|e| e.ok())
+        let mut entries: Vec<PathBuf> = crate::adapters::fswalk::read_dir_ok(&dir)
+            .into_iter()
             .map(|e| e.path())
             .filter(|p| p.join(MANIFEST_NAME).is_file())
             .collect();

@@ -357,10 +357,7 @@ pub(crate) fn cmd_clean(ctx: &crate::Ctx, category: &str, dry_run: bool) -> Resu
 
 fn clean_dir(dir: &Path, dry_run: bool) -> u64 {
     let mut freed = 0;
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return 0;
-    };
-    for e in rd.filter_map(|e| e.ok()) {
+    for e in crate::adapters::fswalk::read_dir_ok(dir) {
         let p = e.path();
         let name = p
             .file_name()

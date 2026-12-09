@@ -643,13 +643,10 @@ pub(crate) fn install_archive_file(
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| file.display().to_string());
-        let names: Vec<String> = std::fs::read_dir(dir)
-            .map(|rd| {
-                rd.filter_map(|e| e.ok())
-                    .map(|e| e.file_name().to_string_lossy().to_string())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let names: Vec<String> = crate::adapters::fswalk::read_dir_ok(dir)
+            .into_iter()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
         bail!(
             "archive not found: {}{}",
             file.display(),

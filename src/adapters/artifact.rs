@@ -96,7 +96,7 @@ pub(crate) struct StagedObject {
 impl Drop for StagedObject {
     fn drop(&mut self) {
         // an unpublished temporary file is garbage; never a published object
-        let _ = std::fs::remove_file(&self.tmp);
+        crate::adapters::pathutil::remove_file_quietly(&self.tmp);
     }
 }
 
@@ -195,7 +195,7 @@ impl StagedObject {
                 // the store takes over: make it world-readable like the rest
                 // of the package cache, then remove the staging link
                 if let Err(e) = set_readonly(&dest) {
-                    let _ = std::fs::remove_file(&dest);
+                    crate::adapters::pathutil::remove_file_quietly(&dest);
                     return Err(e);
                 }
                 std::fs::remove_file(&tmp)
@@ -484,7 +484,7 @@ pub(crate) fn save_provenance(root: &Path, prov: &Provenance) -> Result<()> {
         Ok(())
     })();
     if write.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+        crate::adapters::pathutil::remove_file_quietly(&tmp);
     }
     write
 }

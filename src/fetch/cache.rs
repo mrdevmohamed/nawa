@@ -136,7 +136,7 @@ pub(crate) fn download_content_addressed(
                     let migrated =
                         std::fs::copy(&legacy, &part).and_then(|_| std::fs::rename(&part, dest));
                     if let Err(e) = migrated {
-                        let _ = std::fs::remove_file(&part);
+                        crate::adapters::pathutil::remove_file_quietly(&part);
                         return Err(anyhow::Error::new(e)
                             .context(format!("migrate legacy cache entry {}", legacy.display())));
                     }
@@ -286,7 +286,7 @@ fn try_candidates(
             }
             Err(e) => {
                 crate::nawa_info_stderr!("{e}");
-                let _ = std::fs::remove_file(tmp);
+                crate::adapters::pathutil::remove_file_quietly(tmp);
                 last_err = Some(e);
             }
         }

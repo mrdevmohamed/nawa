@@ -89,9 +89,8 @@ pub(crate) fn cmd_build(
         crate::adapters::db::InstallReason::Explicit,
         before.as_ref(),
     )?;
-    let actual_name = crate::adapters::archive::read_pkginfo(&archive)
+    let actual_name = crate::adapters::archive::load_pkginfo_map(&archive)
         .ok()
-        .and_then(|raw| crate::adapters::archive::parse_pkginfo(&raw).ok())
         .and_then(|info| info.get("pkgname").cloned())
         .unwrap_or_default();
     if actual_name != name {
