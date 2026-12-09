@@ -10,12 +10,12 @@
 
 ## 1. Summary
 
-Migration execution now retains the authenticated index proof through the
-existing package installer, including the narrowly typed legacy-init handoff.
-The private staged copy is checked against both the signed archive identity and
-the duplicated solving metadata. Durable plan evidence stores source/location
-fingerprints rather than secret-bearing repository URLs. Schema v4 remains
-unchanged; explicit package relations use the additive v5 contract in §11.
+The existing package installer retains the authenticated index proof
+through installation. The private staged copy is checked against both
+the signed archive identity and the duplicated solving metadata. Durable
+plan evidence stores source/location fingerprints rather than
+secret-bearing repository URLs. Schema v4 remains unchanged; explicit
+package relations use the additive v5 contract in §11.
 
 The design's capability model (§6) needs one place where each package declares
 *what it provides* (`init-system=runit`) and *what it needs at runtime*
@@ -77,7 +77,7 @@ Rules:
   split into a different entry on round-trip. The rule applies to every
   spelling of a list in this chain.
 - An entry is declared at most once; duplicates are an error.
-- The only capability domain in scope for this migration is `init-system`,
+- The only capability domain in scope is `init-system`,
   and provider selection is limited to the exact identities
   `init-system=runit` and `init-system=systemd` (§6). The *spelling* is
   domain-generic; adding another domain is a separate, justified design
@@ -140,7 +140,7 @@ Wiring notes for the build (`build/package.rs package_archives`):
 - The current install-time reader (`Pkginfo::from_map` in
   `install/payload.rs`) is lenient: an absent `rundeps` reads as `[]` and
   empty slots are silently filtered. The normalized reader is stricter and
-  preserves the unknown/empty distinction. When the solver migrates onto
+  preserves the unknown/empty distinction. When the solver moves onto
   the normalized model, that lenient read is replaced on the new path only;
   existing behavior is unchanged until then (and documented as an
   intentional normalization when it happens).
@@ -211,7 +211,7 @@ Rules:
    signature; archive `.PKGINFO` is authenticated by the archive digest the
    signed index carries. A local or unsigned archive — an archive installed
    outside any authenticated repository path — must not provide trusted
-   capability metadata for migration (§6.3(3)), regardless of what its
+   capability metadata (§6.3(3)), regardless of what its
    `.PKGINFO` says.
 3. **Comparison rule (defense in depth on fetch).** When an archive is
    fetched from a v4 index and its digest verifies, every field the index
@@ -231,7 +231,7 @@ The distinction the solver depends on (§6.3(5)):
 
 | State            | Recipe                        | `.PKGINFO`           | Index v4 entry     | Meaning for the solver                                    |
 | ---------------- | ----------------------------- | -------------------- | ------------------ | --------------------------------------------------------- |
-| unknown          | `[capabilities]` absent       | `provides` line absent | impossible (required) | report `unknown`; init migration unsupported (§6.3(4)); never inferred from names |
+| unknown          | `[capabilities]` absent       | `provides` line absent | impossible (required) | report `unknown`; init-system provider selection unsupported (§6.3(4)); never inferred from names |
 | declared none    | `provides = []`               | `provides = ` (empty value) | `provides = []` | explicitly declares no capabilities                    |
 | declared entries | `provides = ["init-system=runit"]` | `provides = init-system=runit` | `provides = ["init-system=runit"]` | the normalized identities, in declaration order |
 
@@ -304,9 +304,9 @@ readers:
   `.PKGINFO`; every existing reader ignores keys it does not know. Legacy
   archives remain readable by new code and normalize to "provides unknown"
   (§4, §7).
-- **Migration support, not automatic adoption.** Missing critical
+- **Provider selection, not automatic adoption.** Missing critical
   init-provider metadata (a legacy archive, or a legacy index over a legacy
-  archive) means init-system migration stays unsupported for that package —
+  archive) means init-system provider selection stays unsupported for that package —
   reported as `unknown`, never resolved by guessing (§6.3(4), §8.2).
 
 ## 10. Wiring status (implemented)
@@ -435,7 +435,7 @@ transaction history, file WAL and installer path. A partial failure remains a
 recorded partial transaction, never an inferred success.
 
 Normal package plans preserve legacy v1-v4 behavior while displaying unknown
-conflict/replacement metadata. Migration approval requires a trusted schema-v5
-index and refuses every removal action, so generic relations cannot retire
-runit/systemd during migration. Versioned virtual capabilities and
+conflict/replacement metadata. Generic relations cannot retire
+runit/systemd: ordinary package replacement cannot remove an init provider.
+Versioned virtual capabilities and
 multi-source candidate backtracking are not part of relations schema 1.

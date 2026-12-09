@@ -24,9 +24,7 @@ Nawa builds packages from declarative TOML recipes, can install prebuilt package
 - **Recovery:** record package-changing operations, recover interrupted work, and undo supported transactions.
 - **System integration:** inspect broken ELF shared-library dependencies.
 - **System intelligence:** inspect attributable runtime/installed/profile state
-  and review immutable signed package plans. Migration transaction and snapshot
-  integration is tested in disposable roots; production boot migration remains
-  blocked pending installed-disk BIOS/UEFI and rescue acceptance. See the
+  and review immutable signed package plans. See the
   [implementation tracker](implementation-progress.md).
 - **Extensibility:** discover and run external plugins through Nawa's plugin interface.
 

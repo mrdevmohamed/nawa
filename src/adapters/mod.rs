@@ -18,8 +18,6 @@ pub(crate) mod fswalk;
 pub(crate) mod installed_metadata;
 pub(crate) mod interrupt;
 pub(crate) mod lock;
-pub(crate) mod migration_boot_snapshot;
-pub(crate) mod migration_record;
 pub(crate) mod pathutil;
 pub(crate) mod sign;
 pub(crate) mod sys;

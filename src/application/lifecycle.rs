@@ -1,6 +1,6 @@
 //! Cross-command lifecycle policy: which package-database lock a command
 //! needs. Lock policy is transaction policy, not argument parsing (design
-//! `system-intelligence-and-migrations.md` §4.5: "Lock policy moves out of
+//! `system-intelligence.md` §4.5: "Lock policy moves out of
 //! CLI definitions"), so it is expressed over a typed request instead of the
 //! CLI's `Cmd` enum: the CLI layer translates each parsed command into a
 //! [`Request`] (see `cli::Cmd::lock_request`), and this module decides the
@@ -45,7 +45,7 @@ pub(crate) enum Request {
     /// only (holding the db lock through a full build would starve readers)
     PerStep,
     /// read-only inspection under a shared lock: `outdated`, the query
-    /// family, and the `system migrate` record inspection (all read nawa
+    /// family, and the `system` inspection commands (all read nawa
     /// state under `<root>/var/lib/nawa`; readers exclude writers only)
     ReadDb,
     /// group remove takes an outer exclusive lock; group install/list/info

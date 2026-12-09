@@ -1,6 +1,33 @@
 # Changelog
 
-## Unreleased — pinned SystemPlan transaction and recovery integration
+## Unreleased — removed: migration subsystem and SystemPlan
+
+- The migration lifecycle is gone: `nawa system migrate` (list/show/status/
+  plan/apply/resume) and `nawa system plan` no longer exist, together with
+  the SystemPlan layer, migration records, boot snapshots, the mutation
+  gate, the coordinator/approval/pinning path and the
+  `MigrationPermit`/`MigrationInstall`/`LegacyInitHandoff` plumbing.
+  Rationale: migration was never shipped — production apply always
+  refused — so the subsystem was unshippable dead code carrying a
+  security-critical lock gate and snapshot machinery.
+- `nawa system status`, `nawa system profile show` and
+  `nawa system explain init-system` remain, as do the shared
+  system-intelligence parts (observation, capability/provider metadata,
+  profiles and policy). The design doc is split accordingly:
+  `docs/design/system-intelligence-and-migrations.md` becomes
+  `docs/design/system-intelligence.md` with the migration sections removed.
+- `nawa upgrade` no longer shows an init-transition preview; it upgrades
+  ordinary packages only. A package transaction never switches the running
+  init, and installing a package that owns `/usr/bin/init` over another
+  provider's is now a plain file conflict.
+- Stale on-disk records are inert litter, not data: nawa does not
+  auto-delete `<root>/var/lib/nawa/migrations/` — administrators should
+  remove it by hand.
+- Unchanged by this removal: first installs into a fresh root still work
+  under `umask 0002`; nawa creates state and cache directories without
+  group or other write permissions.
+
+## Unreleased — package relations schema 1 / signed repository index v5
 
 - `deps-all` and the upgrade order now place a package's runtime requirements
   before the package (in addition to its build dependencies). Archives that
@@ -8,31 +35,13 @@
   `rust` before the `gcc` it requires failed once every recipe carried
   `[relations]`. Requirements without a recipe are ignored and a runtime-only
   cycle is tolerated; build-time cycles are still errors.
-- Bind explicit migration approval to definition, source/target, observation,
-  installed identities and ordered signed archive pins, including install reasons.
-- Stage exact archives before the coordinator acquires the package lock. Reuse
-  the existing signed-index installer, WAL and history with the typed init handoff.
-- Persist schema-2 pinned migration records and schema-3 boot snapshots bound to
-  the selected root and exact manifest. Legacy records remain explicitly unpinned.
-- Verify snapshot/staged evidence and approved installed identities during recovery;
-  require proven PID 1 and matching effective profile before considering completion.
-- Refused apply and unresolved resume return exit 1. Both plan commands display
-  the approval identity; offline remote planning does not write repository caches.
-- First installs into a fresh root work under `umask 0002`. Nawa creates state
-  and cache directories without group or other write permissions. The migration
-  gate still rejects existing writable state directories as unsafe.
-- Keep production migration blocked pending real firmware/initramfs and rescue
-  acceptance. No reboot, old-provider removal or automatic rollback is introduced.
-
-## Unreleased — package relations schema 1 / signed repository index v5
-
 - Add normalized runtime package-version requirements, conflicts and explicit
   replacements through recipe metadata, `.PKGINFO` and signed repository v5.
 - Extend the existing deterministic resolver with range propagation, projected
   conflict checks and explicit dependent-first replacement actions in the current
   package transaction/WAL. Legacy v1-v4 relation metadata remains unknown.
-- Require trusted v5 metadata for migration plans/approval; migrations reject
-  all package removals and never use relations to retire an init provider.
+- Relations never retire an init provider: ordinary package replacement
+  cannot remove an init provider.
 - Preserve v1-v4 repositories and ordinary package behavior; v5 is opt-in and
   publishers cannot downgrade/drop an archive's declared relation metadata.
 

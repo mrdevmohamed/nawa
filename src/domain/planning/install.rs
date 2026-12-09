@@ -3,7 +3,7 @@
 //! `nawa install` / `nawa update` planning — the same resolution `plan.rs`
 //! has always performed, expressed over the §8.1 candidate model instead of
 //! recipe and database types, so the profile-driven provider selection
-//! (Phase 4) and the migration planner consume the same values.
+//! (Phase 4) and system planning consume the same values.
 //!
 //! The planner performs no I/O and imports no adapter types: candidates and
 //! installed state arrive normalized (`version-rel` strings, dependency
@@ -91,6 +91,7 @@ pub(crate) struct Candidate {
 /// the caller cannot mistake missing evidence for proof that no provider
 /// exists.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg(test)]
 pub(crate) struct ProviderCandidates {
     /// Candidates declaring exactly one identity in the requested domain,
     /// equal to the requested capability.
@@ -105,6 +106,7 @@ pub(crate) struct ProviderCandidates {
 /// Find providers for any normalized capability without performing I/O or
 /// applying domain-specific policy. The caller decides whether the domain is
 /// supported and whether multiple providers are permitted.
+#[cfg(test)]
 pub(crate) fn providers_for(
     candidates: &BTreeMap<String, Candidate>,
     requested: &crate::domain::system::capability::Capability,
@@ -168,7 +170,7 @@ impl Candidate {
 /// Candidate-provider explanation is computed separately from normalized
 /// recipe metadata and authenticated index-v4 metadata by the application
 /// adapter. A package transaction never switches the running init: that
-/// remains a separately authorized migration (§7).
+/// remains a separately authorized operation (§7).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) enum InitSelection {
     /// the effective target profile declares the `init-system` role with
@@ -193,7 +195,7 @@ fn init_selection(profile: Option<&SystemProfile>) -> InitSelection {
 }
 
 /// The normalized planner output (§8.2): the package decisions. Provider
-/// selection and migration-candidate fields arrive with the Phase 4/5 work.
+/// selection and transition-candidate fields arrive with the Phase 4/5 work.
 #[derive(Debug, Default)]
 pub(crate) struct Resolution {
     /// build + install order: dependencies first
@@ -509,7 +511,7 @@ fn visit(
     if with_deps && !cand.dependencies_known {
         // Keep legacy binary installation possible without claiming an empty
         // dependency list. Callers requiring a complete closure (notably
-        // system migration) filter unknown candidates before resolving.
+        // system-transition planning) filter unknown candidates before resolving.
         resolution.unknown_dependencies.push(name.to_string());
     }
 
@@ -1192,7 +1194,7 @@ mod tests {
         assert_eq!(with.items, without.items);
         assert_ne!(with.init, without.init);
         // out-of-scope identities are still the profile's declared desire;
-        // scope checking belongs to the migration, not the solve
+        // scope checking belongs to the caller, not the solve
         assert_eq!(
             with.init,
             InitSelection::Declared {

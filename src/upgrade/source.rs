@@ -52,8 +52,8 @@ pub(crate) struct OpenRepo {
 impl OpenRepo {
     /// Normalized solving metadata for one entry of this signed index. A v4
     /// entry declares both fields; a legacy v1–v3 entry maps to *unknown*
-    /// (B3 chain §7), which is why a legacy package cannot drive an init
-    /// migration. The value comes from authenticated index bytes only.
+    /// (B3 chain §7), which is why a legacy package cannot drive an
+    /// init-system change. The value comes from authenticated index bytes only.
     pub(crate) fn metadata_for(
         &self,
         name: &str,
@@ -93,35 +93,6 @@ pub(crate) fn open_repo(
 
 /// Read-only repository open for plan/inspect commands. Remote repositories
 /// are never refreshed here: only already-materialized cache bytes are used.
-pub(crate) fn open_repo_cached(
-    root: &Path,
-    repo_ref: &RepoRef,
-    allow_unsigned: bool,
-    force: bool,
-) -> Result<OpenRepo> {
-    match repo_ref {
-        RepoRef::Local(dir) => {
-            open_repo_dir(root, dir.clone(), None, false, true, allow_unsigned, force)
-        }
-        RepoRef::Remote(url) => {
-            require_trust_for_remote(root, url, allow_unsigned)?;
-            let cache = fetch::remote_cache_dir(root, url);
-            if !cache.join("index.toml").is_file() {
-                bail!("remote repository has no cached signed index; explicit repository sync is required before read-only system planning");
-            }
-            open_repo_dir(
-                root,
-                cache,
-                Some(url.clone()),
-                true,
-                false,
-                allow_unsigned,
-                force,
-            )
-        }
-    }
-}
-
 fn open_repo_dir(
     root: &Path,
     repo_dir: PathBuf,

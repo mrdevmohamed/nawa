@@ -18,9 +18,7 @@ use crate::adapters::lock;
 use crate::application::context::Ctx;
 use crate::application::features::package::plan;
 use crate::application::features::package::plan_install::{Source, Sourcing};
-use crate::application::features::system::migrate_coordinator::MigrationPermit;
 use crate::application::ports::user_interaction::{PlanRow, PlanView, UserInteraction};
-use crate::domain::system::migration::LegacyInitHandoff;
 use crate::install;
 use crate::repo;
 use crate::transaction;
@@ -73,52 +71,6 @@ struct InstallRequest<'a> {
     signed_index: bool,
     /// Where this archive comes from, for the history record.
     source: &'a str,
-    /// Present only on an approved system migration package step.
-    legacy_init_handoff: Option<&'a LegacyInitHandoff>,
-}
-
-/// Lock ownership for one install step (§10.3). The ordinary path takes
-/// and releases the exclusive lock around the install only — never
-/// across a fetch or a build (the hold would starve readers for the
-/// whole download). The coordinator path carries its own guard instead:
-/// the migration coordinator holds the exclusive package-database lock
-/// for the whole preparation phase and passes both the guard and the
-/// typed permit through this internal call chain (§10.3: reacquiring
-/// would deadlock against its own flock, and an ordinary acquire would
-/// be refused by the now-active gate).
-pub(crate) enum LockOwnership<'a> {
-    /// acquire + release around this one install (every ordinary caller)
-    PerStep,
-    /// the caller holds the exclusive lock and is the migration
-    /// coordinator: the borrowed guard proves lock ownership (a `DbLock`
-    /// cannot be constructed without a real acquisition) and the permit
-    /// proves §10.3 authorization; together they are the only legitimate
-    /// way past the active mutation gate
-    Coordinator {
-        guard: &'a lock::DbLock,
-        permit: &'a MigrationPermit,
-    },
-}
-
-/// One staged-install request from the migration coordinator:
-/// everything [`install_for_migration`] needs beside the shared
-/// handles.
-pub(crate) struct MigrationInstall<'a> {
-    pub(crate) repository: Option<&'a upgrade::OpenRepo>,
-    pub(crate) archive: &'a Path,
-    /// the planned package name, for display
-    pub(crate) what: &'a str,
-    pub(crate) number: usize,
-    pub(crate) total: usize,
-    /// the sha256 the approved plan pinned (installer-verified)
-    pub(crate) expected_sha256: Option<&'a str>,
-    pub(crate) reason: crate::adapters::db::InstallReason,
-    pub(crate) force: bool,
-    pub(crate) allow_unsigned: bool,
-    /// provenance for the history record
-    pub(crate) source: &'a str,
-    /// Opaque authority minted from the validated built-in migration.
-    pub(crate) legacy_init_handoff: &'a LegacyInitHandoff,
 }
 
 /// Show the plan, ask, then install every item in order — dependencies
@@ -225,12 +177,10 @@ pub(crate) fn apply_transaction(
                         index_sha256: index_sha256.as_deref(),
                         signed_index,
                         source,
-                        legacy_init_handoff: None,
                     },
                     sourcing.open.as_ref(),
                     op,
                     ui,
-                    LockOwnership::PerStep,
                 )
             })(),
             plan::PlanStep::Binary(index) => (|| -> Result<()> {
@@ -268,12 +218,10 @@ pub(crate) fn apply_transaction(
                         index_sha256: Some(re.sha256.as_str()),
                         signed_index,
                         source: "repository",
-                        legacy_init_handoff: None,
                     },
                     sourcing.open.as_ref(),
                     op,
                     ui,
-                    LockOwnership::PerStep,
                 )
             })(),
         };
@@ -350,11 +298,9 @@ fn acquire(
     Ok(acquired)
 }
 
-/// Install one ready archive. The library functions never lock; with
-/// [`LockOwnership::PerStep`] the db lock is held for this one install
-/// only, never through a build or a download. With
-/// [`LockOwnership::Coordinator`] the caller (the migration coordinator)
-/// already holds it, and no acquire happens at all.
+/// Install one ready archive. The library functions never lock; the db
+/// lock is held for this one install only, never through a build or a
+/// download.
 fn install_one(
     ctx: &Ctx,
     archive: &Path,
@@ -362,21 +308,12 @@ fn install_one(
     open_repo: Option<&upgrade::OpenRepo>,
     op: &mut transaction::OperationHandle,
     ui: &UserInteraction,
-    ownership: LockOwnership<'_>,
 ) -> Result<()> {
     (ui.info)(&format!(
         "[{}/{}] installing {}",
         details.number, details.total, details.what
     ));
-    let per_step_lock = match ownership {
-        LockOwnership::PerStep => Some(lock::acquire(&ctx.root, lock::Mode::Exclusive)?),
-        // the coordinator's own guard covers this install: no second
-        // acquire (§10.3 — it would deadlock, and the gate is active)
-        LockOwnership::Coordinator { guard, permit } => {
-            let _proof_of_ownership = (guard, permit);
-            None
-        }
-    };
+    let per_step_lock = lock::acquire(&ctx.root, lock::Mode::Exclusive)?;
     // keep the guard alive for the whole install
     let _held = per_step_lock;
     // Resolve the real package identity from .PKGINFO; archive filenames
@@ -526,7 +463,7 @@ fn install_one(
                         | "usr/lib/systemd/systemd"
                 )
             }) {
-                bail!("ordinary package replacement cannot retire an init provider; a separately approved migration cleanup is required");
+                bail!("ordinary package replacement cannot retire an init provider");
             }
             if db.installed()?.iter().any(|e| {
                 e.name != replacement.name
@@ -590,37 +527,18 @@ fn install_one(
                 index_bytes: Some(&open.index_bytes),
                 index_signature: open.index_signature.as_deref(),
                 signer_public: open.signer_public.as_deref(),
-                // Repository URLs can contain credentials; durable migration
-                // provenance lives in the plan's source fingerprint instead.
-                repo_id: if details.legacy_init_handoff.is_some() {
-                    Some(details.source)
-                } else {
-                    open.base_url.as_deref()
-                },
+                repo_id: open.base_url.as_deref(),
                 metadata: metadata.as_ref(),
             });
-            match (details.legacy_init_handoff, proof) {
-                (Some(authority), Some(proof)) => {
-                    install::install_archive_from_index_proof_for_migration(
-                        archive,
-                        &ctx.root,
-                        expected,
-                        effective_reason,
-                        proof,
-                        file_journal,
-                        authority,
-                    )
-                }
-                (_, proof) => install::install_archive_from_index_proof(
-                    archive,
-                    &ctx.root,
-                    details.force,
-                    expected,
-                    effective_reason,
-                    proof,
-                    file_journal,
-                ),
-            }
+            install::install_archive_from_index_proof(
+                archive,
+                &ctx.root,
+                details.force,
+                expected,
+                effective_reason,
+                proof,
+                file_journal,
+            )
         }
         pinned => {
             let expected = pinned.unwrap_or(target.artifact_sha256.as_str());
@@ -632,12 +550,7 @@ fn install_one(
                 pinned_sha: Some(expected),
                 file_journal,
             };
-            match details.legacy_init_handoff {
-                Some(authority) => install::install_archive_pinned_for_migration(
-                    archive, &ctx.root, opts, authority,
-                ),
-                None => install::install_archive_pinned(archive, &ctx.root, opts),
-            }
+            install::install_archive_pinned(archive, &ctx.root, opts)
         }
     };
     install::record_install_outcome(
@@ -658,52 +571,6 @@ fn install_one(
         )
     })?;
     Ok(())
-}
-
-/// Install one staged archive as part of an approved migration plan
-/// (§10.3): the same verified install path as every ordinary install
-/// ([`install_one`]), but under the coordinator's lock ownership — the
-/// caller holds the exclusive lock (the borrowed guard proves it) and
-/// presents the unforgeable permit (§10.3). The coordinator's staged
-/// artifacts are verified before the mutation phase (§10.4 stage 4), so
-/// nothing is fetched or built here.
-pub(crate) fn install_for_migration(
-    ctx: &Ctx,
-    request: MigrationInstall<'_>,
-    op: &mut transaction::OperationHandle,
-    ui: &UserInteraction,
-    guard: &lock::DbLock,
-    permit: &MigrationPermit,
-) -> Result<()> {
-    if request.force {
-        bail!("migration package steps cannot use generic --force; the typed legacy-init handoff is the only permitted conflict exception");
-    }
-    #[cfg(not(test))]
-    if request.repository.is_none() || request.expected_sha256.is_none() || request.allow_unsigned {
-        bail!("migration install requires the approved trusted index proof and exact archive pin");
-    }
-    install_one(
-        ctx,
-        request.archive,
-        InstallRequest {
-            replacements: &[],
-            reason: request.reason,
-            what: request.what,
-            number: request.number,
-            total: request.total,
-            force: request.force,
-            allow_unsigned: request.allow_unsigned,
-            index_sha256: request.expected_sha256,
-            // Retain the exact authenticated index proof from staging.
-            signed_index: request.repository.is_some(),
-            source: request.source,
-            legacy_init_handoff: Some(request.legacy_init_handoff),
-        },
-        request.repository,
-        op,
-        ui,
-        LockOwnership::Coordinator { guard, permit },
-    )
 }
 
 /// The package name inside an archive (from .PKGINFO), when readable.
@@ -1128,12 +995,10 @@ mod tests {
                 index_sha256: None,
                 signed_index: false,
                 source: "local-build",
-                legacy_init_handoff: None,
             },
             None,
             &mut operation,
             &recorder.ui(true, 'b'),
-            LockOwnership::PerStep,
         )
         .unwrap();
         operation.finish(None).unwrap();
@@ -1186,12 +1051,10 @@ mod tests {
                 index_sha256: None,
                 signed_index: false,
                 source: "local-build",
-                legacy_init_handoff: None,
             },
             None,
             &mut operation,
             &recorder.ui(true, 'b'),
-            LockOwnership::PerStep
         )
         .is_err());
         assert!(db::Db::new(&root).entry("old").unwrap().is_some());

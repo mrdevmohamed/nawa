@@ -201,22 +201,27 @@ fn assessment_lines(output: &str) -> Vec<&str> {
 }
 
 fn compare_assessments(root: &Path, config: &Path, blocked: bool) -> String {
-    let (plan, stderr, success) = run_with_config(root, config, &["system", "plan"]);
-    assert!(success, "{stderr}\n{plan}");
-    for args in [
-        vec!["upgrade", "--dry-run"],
-        vec!["upgrade", "--dry-run", "--force"],
-    ] {
-        let (upgrade, stderr, success) = run_with_config(root, config, &args);
-        assert_eq!(success, !blocked, "{stderr}\n{upgrade}");
-        assert_eq!(assessment_lines(&plan), assessment_lines(&upgrade));
-        if blocked {
-            assert!(
-                stderr.contains("assessment found incompatible state"),
-                "{stderr}"
-            );
-            assert!(!upgrade.contains("dry run — no changes made"), "{upgrade}");
-        }
+    // `system plan` is gone; the shared assessment is now compared between
+    // the plain and --force dry runs of `upgrade` itself.
+    let (plan, stderr, success) = run_with_config(root, config, &["upgrade", "--dry-run"]);
+    assert_eq!(success, !blocked, "{stderr}\n{plan}");
+    if blocked {
+        assert!(
+            stderr.contains("assessment found incompatible state"),
+            "{stderr}"
+        );
+        assert!(!plan.contains("dry run — no changes made"), "{plan}");
+    }
+    let (forced, stderr, success) =
+        run_with_config(root, config, &["upgrade", "--dry-run", "--force"]);
+    assert_eq!(success, !blocked, "{stderr}\n{forced}");
+    assert_eq!(assessment_lines(&plan), assessment_lines(&forced));
+    if blocked {
+        assert!(
+            stderr.contains("assessment found incompatible state"),
+            "{stderr}"
+        );
+        assert!(!forced.contains("dry run — no changes made"), "{forced}");
     }
     plan
 }
@@ -386,113 +391,6 @@ fn invalid_system_profile_fails_closed_instead_of_falling_back() {
     let (_stdout, stderr, success) = run(&root, &["system", "profile", "show"]);
     assert!(!success, "an invalid distribution profile must fail closed");
     assert!(stderr.contains("unknown profile schema 99"), "{stderr}");
-    let _ = fs::remove_dir_all(root);
-}
-
-#[test]
-fn system_plan_keeps_an_offline_runtime_unresolved_and_is_explicitly_read_only() {
-    let root = scratch("plan-offline");
-    write_profile(
-        &root,
-        "usr/share/nawa/system-profile.toml",
-        "schema = 1\n[providers]\ninit-system = \"systemd\"\n",
-    );
-    let (stdout, stderr, success) = run(&root, &["system", "plan"]);
-    assert!(success, "{stderr}\n{stdout}");
-    assert!(stdout.contains("System plan (read-only"), "{stdout}");
-    assert!(stdout.contains("Decision: unresolved"), "{stdout}");
-    assert!(stdout.contains("runtime PID 1 is unknown"), "{stdout}");
-    assert!(
-        stdout.contains("Exact repository provenance, transition decision and artifact pins"),
-        "{stdout}"
-    );
-    assert!(stdout.contains("Unified SystemPlan (read-only"), "{stdout}");
-    assert!(stdout.contains("Plan identity: sp-"), "{stdout}");
-    assert!(stdout.contains("Repository: not configured"), "{stdout}");
-    assert!(
-        stdout.contains("Transition: unresolved — no repository is configured"),
-        "{stdout}"
-    );
-    let _ = fs::remove_dir_all(root);
-}
-
-#[test]
-fn system_plan_preserves_observation_when_installed_package_database_is_corrupt() {
-    let root = scratch("plan-corrupt-package-db");
-    write_profile(
-        &root,
-        "usr/share/nawa/system-profile.toml",
-        r#"schema = 1
-[providers]
-init-system = "systemd"
-"#,
-    );
-    let package = root.join("var/lib/nawa/local/example");
-    fs::create_dir_all(&package).unwrap();
-    fs::write(package.join("desc"), "not valid package metadata").unwrap();
-
-    let output = nawa()
-        .args(["--root", root.to_str().unwrap(), "system", "plan"])
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success(),
-        "system plan is an inspection report: {stdout}"
-    );
-    assert!(stdout.contains("System plan (read-only"), "{stdout}");
-    assert!(
-        stdout.contains("installed package inventory is unavailable"),
-        "{stdout}"
-    );
-    assert!(stdout.contains("corrupt db entry"), "{stdout}");
-    assert!(stdout.contains("Repository: not inspected"), "{stdout}");
-    assert!(
-        stdout.contains("Transition: unresolved — installed package inventory is unavailable"),
-        "{stdout}"
-    );
-    let _ = fs::remove_dir_all(root);
-}
-
-#[test]
-fn system_plan_reports_unavailable_repository_metadata_as_unresolved() {
-    let root = scratch("plan-repository-unavailable");
-    write_profile(
-        &root,
-        "usr/share/nawa/system-profile.toml",
-        r#"schema = 1
-[providers]
-init-system = "systemd"
-"#,
-    );
-    let repository = root.join("repository");
-    fs::create_dir_all(&repository).unwrap();
-    fs::write(repository.join("index.toml"), "not valid TOML").unwrap();
-
-    let config = root.join("nawa.toml");
-    fs::write(
-        &config,
-        format!("repo = {:?}\n", repository.to_string_lossy()),
-    )
-    .unwrap();
-    let output = nawa()
-        .env_remove("NAWA_REPO")
-        .env("NAWA_CONFIG", &config)
-        .args(["--root", root.to_str().unwrap(), "system", "plan"])
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success(),
-        "system plan is an inspection report: {stdout}"
-    );
-    assert!(stdout.contains("Decision: unresolved"), "{stdout}");
-    assert!(stdout.contains("Repository: unavailable"), "{stdout}");
-    assert!(
-        stdout.contains("Transition: unresolved — authenticated repository metadata could not be loaded or verified"),
-        "{stdout}"
-    );
-    assert!(stdout.contains("not valid TOML"), "{stdout}");
     let _ = fs::remove_dir_all(root);
 }
 

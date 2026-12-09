@@ -4,7 +4,7 @@
 //! service enablement or runtime service state, and it never infers
 //! `init-system` from package names or file presence (§6.3(4)).
 
-/// The init-system identities in scope. The migration design limits provider
+/// The init-system identities in scope. The design limits provider
 /// selection to the exact `init-system=runit` and `init-system=systemd`
 /// identities (§6); a positively identified init outside that pair is
 /// reported as [`InitKind::Other`] rather than guessed into either.
@@ -12,7 +12,7 @@
 pub(crate) enum InitKind {
     Systemd,
     Runit,
-    /// a positively identified init outside the migration scope (e.g. a
+    /// a positively identified init outside the init-system scope (e.g. a
     /// shell or busybox as PID 1); the string is the observed identity
     Other(String),
 }
@@ -32,6 +32,7 @@ impl InitKind {
     /// in scope (§6: only `init-system`, and only the two exact identities
     /// `runit`/`systemd`). A declared identity outside that pair — or a
     /// capability in another domain — selects nothing.
+    #[cfg(test)]
     pub(crate) fn from_capability(
         cap: &crate::domain::system::capability::Capability,
     ) -> Option<InitKind> {
@@ -266,7 +267,7 @@ mod tests {
             InitKind::from_capability(&cap("init-system", "systemd")),
             Some(InitKind::Systemd)
         );
-        // declared but outside this migration's scope (§6)
+        // declared but outside the init-system scope (§6)
         assert_eq!(
             InitKind::from_capability(&cap("init-system", "sysvinit")),
             None

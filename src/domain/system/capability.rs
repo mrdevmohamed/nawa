@@ -8,11 +8,11 @@
 //! descriptive metadata until their policy, compatibility and execution
 //! contracts are separately specified.
 //!
-//! For critical roles such as init-system, a migration must require
-//! explicit, *authenticated* provider metadata (§6.3): a local unsigned
-//! archive or sidecar must not provide trusted init capability metadata.
-//! This module models the declaration itself; authentication is enforced
-//! where archives and index entries are verified.
+//! For critical roles such as init-system, an init-system change must
+//! require explicit, *authenticated* provider metadata (§6.3): a local
+//! unsigned archive or sidecar must not provide trusted init capability
+//! metadata. This module models the declaration itself; authentication is
+//! enforced where archives and index entries are verified.
 //!
 //! The metadata chain is wired: recipe `[capabilities]` declarations are
 //! normalized into archive `.PKGINFO` and authenticated in signed repository
@@ -131,8 +131,8 @@ impl Provides {
 
 /// The declared init-system provider for the exclusive role (§6.2). A
 /// [`Capability`] here is a *candidate* — it is not the active provider,
-/// and the caller still checks the identity against this migration's two
-/// exact identities (`InitKind::from_capability`).
+/// and the caller still checks the identity against the two exact
+/// init-system identities (`InitKind::from_capability`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum InitProvider<'a> {
     Single(&'a Capability),

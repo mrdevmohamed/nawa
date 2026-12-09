@@ -185,8 +185,8 @@ impl SystemProfile {
     /// The selected init provider as a normalized capability (§6.1), the
     /// value the solver compares against candidate declarations
     /// ([`crate::domain::system::capability::InitProvider`]). The caller
-    /// still checks the identity against the migration's exact identities
-    /// ([`crate::domain::system::identity::InitKind::from_capability`]).
+    /// still checks the identity against the exact init-system identities
+    /// (`InitKind::from_capability`).
     pub(crate) fn init_capability(&self) -> Option<Capability> {
         self.provider("init-system").map(|identity| Capability {
             domain: "init-system".to_string(),
