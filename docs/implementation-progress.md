@@ -1,9 +1,20 @@
 # Nawa implementation progress
 
-> Live tracker for the system-intelligence-and-migrations implementation.
-> Canonical specification: `docs/design/system-intelligence-and-migrations.md`.
+> Live tracker for the system-intelligence implementation.
+> Canonical specification: `docs/design/system-intelligence.md`.
 > Audit: `docs/architecture-audit.md`. Update this file before ending every
 > working session. Do not redo completed work; read it first.
+
+## Removal of the migration subsystem (2026-12-09)
+
+The migration lifecycle and the SystemPlan layer were removed in full
+(`nawa system migrate`, `nawa system plan`, migration records, boot
+snapshots, the mutation gate, the coordinator/approval path) because
+migration was never shipped — production apply always refused. The
+entries below are history, not a plan: nothing in them is to be resumed.
+The shared system-intelligence platform (observation, capability/provider
+metadata, profiles and policy, `system status/profile/explain`) survives;
+its specification moved to `docs/design/system-intelligence.md`.
 
 ## Status snapshot
 
