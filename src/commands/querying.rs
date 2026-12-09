@@ -1,6 +1,7 @@
 //! read-only query commands: search, info, why, deps, query, files, owner.
 
 use crate::adapters::db;
+use crate::adapters::humanize::format_size;
 use crate::application::context::Ctx;
 use crate::application::features::package::query;
 use crate::application::features::package::revdep;
@@ -8,7 +9,6 @@ use crate::deps;
 use crate::presentation::color::Palette;
 use crate::presentation::color::Stream;
 use crate::presentation::humanize::format_date;
-use crate::presentation::humanize::format_size;
 use crate::recipe;
 use anyhow::{bail, Result};
 use std::collections::BTreeSet;

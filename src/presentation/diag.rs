@@ -31,16 +31,12 @@ impl Env<'static> {
     pub fn current() -> Env<'static> {
         let args: Vec<String> = std::env::args().skip(1).collect();
         Env {
-            root: is_root(),
+            root: crate::adapters::sys::is_root(),
             privilege_helper: ["doas", "sudo"].into_iter().find(|h| in_path(h)),
             // leaked once at exit time: the process is about to terminate
             args: Box::leak(args.join(" ").into_boxed_str()),
         }
     }
-}
-
-pub(crate) fn is_root() -> bool {
-    rustix::process::geteuid().is_root()
 }
 
 /// True when some error in the chain is an I/O error of `kind`.

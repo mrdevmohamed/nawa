@@ -59,13 +59,11 @@ impl GroupDefinition {
         if self.name.trim().is_empty() {
             bail!("group {} has an empty display name", self.id);
         }
-        for list_name in ["mandatory", "default", "optional"] {
-            let list = match list_name {
-                "mandatory" => &self.mandatory,
-                "default" => &self.default,
-                "optional" => &self.optional,
-                _ => unreachable!(),
-            };
+        for (list_name, list) in [
+            ("mandatory", &self.mandatory),
+            ("default", &self.default),
+            ("optional", &self.optional),
+        ] {
             let mut seen = BTreeSet::new();
             for p in list {
                 crate::adapters::db::validate_name(p).with_context(|| {

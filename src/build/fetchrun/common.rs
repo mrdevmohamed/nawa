@@ -363,7 +363,7 @@ pub(crate) fn resolver_binds(r: &FetchRun) -> Result<Vec<ExtraBind>> {
 }
 
 pub(crate) fn privileged() -> bool {
-    crate::presentation::diag::is_root()
+    crate::adapters::sys::is_root()
 }
 
 /// Publication (§11): normalise ownership (the sandbox identity may have

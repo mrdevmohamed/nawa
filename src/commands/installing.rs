@@ -2,6 +2,7 @@
 
 use crate::adapters::config::InstallMode;
 use crate::adapters::db;
+use crate::adapters::humanize::format_size;
 use crate::adapters::lock;
 use crate::adapters::pathutil::is_archive_arg;
 use crate::application::context::Ctx;
@@ -25,7 +26,6 @@ use crate::presentation::color::Stream;
 use crate::presentation::confirm;
 use crate::presentation::humanize::format_date;
 use crate::presentation::humanize::format_duration;
-use crate::presentation::humanize::format_size;
 use crate::suggest;
 use crate::transaction;
 use anyhow::{bail, Result};

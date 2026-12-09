@@ -31,7 +31,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::presentation::humanize::format_size;
+use crate::adapters::humanize::format_size;
 use crate::recipe::model::Slim;
 
 /// Bumped whenever the slimming rules change. It is part of the build id, so
