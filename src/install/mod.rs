@@ -22,7 +22,6 @@ use crate::adapters::db::Entry;
 #[cfg(test)]
 use crate::adapters::interrupt;
 use crate::adapters::sign;
-use crate::domain::system::migration::LegacyInitHandoff;
 #[cfg(test)]
 use std::path::PathBuf;
 
@@ -116,27 +115,6 @@ pub(crate) fn install_archive_pinned(
     root: &Path,
     opts: InstallOpts<'_>,
 ) -> Result<Entry> {
-    install_archive_pinned_inner(archive_path, root, opts, None)
-}
-
-/// Migration-only pinned install using the typed legacy-init handoff.
-/// The payload layer independently checks the exact package, file owner and
-/// both symlink targets before permitting the one co-owned path.
-pub(crate) fn install_archive_pinned_for_migration(
-    archive_path: &Path,
-    root: &Path,
-    opts: InstallOpts<'_>,
-    authority: &LegacyInitHandoff,
-) -> Result<Entry> {
-    install_archive_pinned_inner(archive_path, root, opts, Some(authority))
-}
-
-fn install_archive_pinned_inner(
-    archive_path: &Path,
-    root: &Path,
-    opts: InstallOpts<'_>,
-    legacy_init_handoff: Option<&LegacyInitHandoff>,
-) -> Result<Entry> {
     let InstallOpts {
         force,
         allow_unsigned,
@@ -171,7 +149,6 @@ fn install_archive_pinned_inner(
         true,
         auth,
         file_journal,
-        legacy_init_handoff,
     )
 }
 
@@ -193,51 +170,6 @@ pub(crate) fn install_archive_from_index_proof(
     reason: crate::adapters::db::InstallReason,
     proof: Option<IndexProof<'_>>,
     file_journal: Option<journal::FileJournalId>,
-) -> Result<Entry> {
-    install_archive_from_index_proof_inner(
-        archive_path,
-        root,
-        force,
-        expected_sha256,
-        reason,
-        proof,
-        file_journal,
-        None,
-    )
-}
-
-/// The same authenticated installer, with the one typed init ownership handoff.
-pub(crate) fn install_archive_from_index_proof_for_migration(
-    archive_path: &Path,
-    root: &Path,
-    expected_sha256: &str,
-    reason: crate::adapters::db::InstallReason,
-    proof: IndexProof<'_>,
-    file_journal: Option<journal::FileJournalId>,
-    authority: &LegacyInitHandoff,
-) -> Result<Entry> {
-    install_archive_from_index_proof_inner(
-        archive_path,
-        root,
-        false,
-        expected_sha256,
-        reason,
-        Some(proof),
-        file_journal,
-        Some(authority),
-    )
-}
-
-#[allow(clippy::too_many_arguments)] // shared installer; authority adds only the narrow handoff
-fn install_archive_from_index_proof_inner(
-    archive_path: &Path,
-    root: &Path,
-    force: bool,
-    expected_sha256: &str,
-    reason: crate::adapters::db::InstallReason,
-    proof: Option<IndexProof<'_>>,
-    file_journal: Option<journal::FileJournalId>,
-    authority: Option<&LegacyInitHandoff>,
 ) -> Result<Entry> {
     let snapshot_dir = root.join(".nawa");
     let snapshot = crate::fetch::snapshot_file(archive_path, Some(expected_sha256), &snapshot_dir)?;
@@ -285,7 +217,6 @@ fn install_archive_from_index_proof_inner(
         false,
         auth,
         file_journal,
-        authority,
     )
 }
 

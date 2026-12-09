@@ -19,7 +19,6 @@ use crate::adapters::db::Db;
 #[cfg(test)]
 use crate::adapters::sign;
 use crate::domain::package::version::vercmp;
-use crate::domain::system::observation::ObservedSystem;
 use crate::fetch::RepoRef;
 use crate::install;
 use crate::recipe;
@@ -27,14 +26,8 @@ use crate::repo;
 
 mod installed_backfill;
 mod source;
-pub(crate) mod system_transition;
 
-pub(crate) use source::open_repo_cached;
 pub(crate) use source::{archive_download_url, fetch_entry, open_repo, ArchiveAuth, OpenRepo};
-pub(crate) use system_transition::{
-    plan as plan_system_transition, render as render_system_transition, PackageActionKind,
-    PackageActionSource, Preview as SystemTransitionPreview,
-};
 
 pub(crate) struct UpgradeOpts {
     pub dry_run: bool,
@@ -45,44 +38,25 @@ pub(crate) struct UpgradeOpts {
     pub yes: bool,
 }
 
-#[cfg(test)]
-fn upgrade(root: &Path, repo_ref: &RepoRef, recipes: &Path, opts: &UpgradeOpts) -> Result<()> {
-    upgrade_inner(root, repo_ref, recipes, None, opts)
-}
-
-pub(crate) fn upgrade_with_observation(
+pub(crate) fn upgrade(
     root: &Path,
     repo_ref: &RepoRef,
     recipes: &Path,
-    observed: &ObservedSystem,
     opts: &UpgradeOpts,
 ) -> Result<()> {
-    upgrade_inner(root, repo_ref, recipes, Some(observed), opts)
+    upgrade_inner(root, repo_ref, recipes, opts)
 }
 
 fn upgrade_inner(
     root: &Path,
     repo_ref: &RepoRef,
     recipes: &Path,
-    observed: Option<&ObservedSystem>,
     opts: &UpgradeOpts,
 ) -> Result<()> {
     let open = open_repo(root, repo_ref, opts.allow_unsigned, opts.force)?;
-    let mut plan = build_plan(root, &open.index, recipes)?;
-    let installed_versions: HashMap<String, String> = plan
-        .installed
-        .iter()
-        .map(|(name, entry)| {
-            (
-                name.clone(),
-                crate::domain::planning::install::version_rel(&entry.version, entry.rel),
-            )
-        })
-        .collect();
-    plan.system_transition =
-        observed.and_then(|observed| system_transition::plan(observed, &open, &installed_versions));
+    let plan = build_plan(root, &open.index, recipes)?;
 
-    if plan.upgrades.is_empty() && plan.system_transition.is_none() && !plan.assessment.blocked() {
+    if plan.upgrades.is_empty() && !plan.assessment.blocked() {
         crate::nawa_info!("everything up to date ({} installed)", plan.installed.len());
         return Ok(());
     }
@@ -93,7 +67,7 @@ fn upgrade_inner(
             f.package == "resolution" && f.detail.contains("must be an explicitly requested target")
         });
         if replacement {
-            anyhow::bail!("package upgrade assessment found incompatible state: the upgrade would pull in a package that replaces an installed one, which an upgrade never does on its own; install it explicitly, or for an init change review `nawa system plan` and `nawa system migrate plan`");
+            anyhow::bail!("package upgrade assessment found incompatible state: the upgrade would pull in a package that replaces an installed one, which an upgrade never does on its own; install it explicitly");
         }
         anyhow::bail!("package upgrade assessment found incompatible state; review the reported dependencies, conflicts or replacements before retrying");
     }
@@ -103,14 +77,13 @@ fn upgrade_inner(
         return Ok(());
     }
     if plan.upgrades.is_empty() {
-        crate::nawa_info!("no ordinary package upgrades to apply; any system migration remains a separate, explicitly authorized operation");
+        crate::nawa_info!("no ordinary package upgrades to apply");
         return Ok(());
     }
 
-    // --yes authorizes only the ordinary package upgrade. The separately
-    // displayed system migration candidate is never applied by this command.
+    // --yes authorizes only the ordinary package upgrade.
     crate::presentation::confirm::confirm(
-        "nawa: proceed with the package upgrades? (system migration is not included)",
+        "nawa: proceed with the package upgrades?",
         opts.yes,
     )?;
     apply_plan(root, &open, &plan, opts)
@@ -125,7 +98,6 @@ struct PlannedUpgrade<'a> {
 struct UpgradePlan<'a> {
     installed: HashMap<String, crate::adapters::db::Entry>,
     upgrades: Vec<PlannedUpgrade<'a>>,
-    system_transition: Option<system_transition::Preview>,
     assessment: crate::domain::system::package_assessment::PackageAssessment,
 }
 
@@ -139,7 +111,6 @@ fn build_plan<'a>(root: &Path, index: &'a repo::Index, recipes: &Path) -> Result
     Ok(UpgradePlan {
         installed: installed_map,
         upgrades: selection.upgrades,
-        system_transition: None,
         assessment,
     })
 }
@@ -148,21 +119,6 @@ struct PackageSelection<'a> {
     upgrades: Vec<PlannedUpgrade<'a>>,
     removals: Vec<String>,
     resolution_error: Option<String>,
-}
-
-/// Both SystemPlan and upgrade consume this selection and the same pure
-/// assessment. Failed solves retain proposed targets for explanation only;
-/// the incompatible finding prevents execution, including with --force.
-pub(crate) fn assess_package_upgrades(
-    index: &repo::Index,
-    installed: &std::collections::BTreeMap<
-        String,
-        crate::domain::system::package_assessment::PackageState,
-    >,
-    recipes: &Path,
-) -> Result<crate::domain::system::package_assessment::PackageAssessment> {
-    let selection = select_package_upgrades(index, installed, recipes)?;
-    assess_selection(&selection, installed)
 }
 
 fn assess_selection(
@@ -384,12 +340,6 @@ fn print_plan(plan: &UpgradePlan<'_>) {
     }
     for line in crate::presentation::package_assessment::render(&plan.assessment) {
         println!("{line}");
-    }
-    if let Some(preview) = &plan.system_transition {
-        println!();
-        for line in system_transition::render(preview) {
-            println!("{line}");
-        }
     }
 }
 

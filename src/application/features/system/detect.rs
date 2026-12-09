@@ -7,8 +7,8 @@
 //! `init-system` value (§5.5).
 //!
 //! Detection is read-only (§5.4): no file is written, no package is
-//! changed, and no service manager (`systemctl`, `sv`, …) is queried. A
-//! successful migration is never inferred from the presence of a binary or
+//! changed, and no service manager (`systemctl`, `sv`, …) is queried. An
+//! init-system change is never inferred from the presence of a binary or
 //! unit file. `Unknown` is a valid observation and is never silently
 //! replaced by a guess (§5.1); every observation carries its source, and
 //! contradictions are reported, not resolved (§5.4).
@@ -20,7 +20,8 @@
 //! chroot, `/proc/1` belongs to the outer environment, so the runtime init
 //! is `Unknown` there. In a container, PID 1 *is* the init of the
 //! environment being managed (own PID namespace), so it is reported with
-//! its evidence; the execution context is what a migration gate checks.
+//! its evidence; the execution context is what determines whether PID 1
+//! evidence can be trusted here.
 //!
 //! Every source is an injectable path, so each rule is unit-testable
 //! without booting anything and without touching the host.
@@ -120,7 +121,8 @@ pub(crate) fn observe_canonical(managed_root: &Path, proc: &Path) -> ObservedSys
             ),
         },
         // live host and container: /proc/1 is the init of the environment
-        // being managed; the context field is what a migration gate checks
+        // being managed; the context field is what determines whether the
+        // runtime evidence is attributable here
         _ => runtime_init(proc),
     };
     let (desired, effective_profile, policy_sources) = desired_state(managed_root);

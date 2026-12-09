@@ -631,23 +631,6 @@ impl Cmd {
             | Cmd::Revdep { .. }
             | Cmd::Deps { .. }
             | Cmd::DepsAll { .. } => Request::ReadDb, // repo/sign tooling and everything below touches no package database
-            // `system migrate` inspection reads the migration records under
-            // `<root>/var/lib/nawa` (the state directory the lock covers):
-            // a shared lock excludes the coordinator's record updates, so
-            // `list` shows one coherent snapshot. Readers are never
-            // gate-checked (§10.3: read-only inspection stays available
-            // while a migration is pending), and a fresh root needs no
-            // lock at all — the shared path never creates state.
-            // inspection is a coherent shared-lock snapshot; `resume` takes
-            // its own exclusive lock through the migration capability so it
-            // can cross the gate — an outer lock here would deadlock against
-            // that non-reentrant flock.
-            Cmd::System {
-                action:
-                    SystemCmd::Migrate {
-                        action: MigrateCmd::Resume | MigrateCmd::Apply { .. },
-                    },
-            } => Request::NoDb,
             Cmd::System { .. } => Request::ReadDb,
             Cmd::RepoCreate { .. }
             | Cmd::RepoUpdate { .. }
@@ -772,17 +755,10 @@ pub(crate) enum SystemCmd {
         #[command(subcommand)]
         action: SystemProfileCmd,
     },
-    /// Build a read-only reconciliation plan for the selected root
-    Plan,
     /// Explain one supported system capability
     Explain {
         /// The capability to explain (currently: init-system)
         topic: String,
-    },
-    /// Manage the built-in system migration lifecycle
-    Migrate {
-        #[command(subcommand)]
-        action: MigrateCmd,
     },
 }
 
@@ -790,53 +766,6 @@ pub(crate) enum SystemCmd {
 pub(crate) enum SystemProfileCmd {
     /// Show the effective profile and the source of each provider declaration
     Show,
-}
-
-#[derive(Subcommand)]
-pub(crate) enum MigrateCmd {
-    /// List every migration record under the selected root: id, durable
-    /// state, source/target capability and definition version
-    List,
-    /// Show one migration record in full, including its write-ahead steps
-    Show {
-        /// the migration id (the record name without its `.toml`)
-        id: String,
-    },
-    /// Whether package mutations are currently blocked by the persistent
-    /// migration gate, and by which migration (informational; always
-    /// exits 0)
-    Status,
-    /// Show the read-only migration plan for a built-in migration id
-    /// (works on an offline root; nothing is persisted or executed, §12.1–2)
-    Plan {
-        /// the migration id (the built-in definition names one migration)
-        id: String,
-    },
-    /// Apply a migration (live host only, explicit per-migration
-    /// authorization; a generic --yes is never enough, §12.4)
-    Apply {
-        /// the migration id, repeated in the authorization
-        id: String,
-        /// the exact source capability being migrated from
-        #[arg(long)]
-        from: String,
-        /// the exact target capability being migrated to
-        #[arg(long)]
-        to: String,
-        /// the SystemPlan identity shown by nawa system plan
-        #[arg(long, value_name = "sp-<sha256>")]
-        plan_id: String,
-        /// acknowledge that the migration needs a reboot boundary
-        #[arg(long)]
-        acknowledge_reboot: bool,
-        /// acknowledge the documented recovery path
-        #[arg(long)]
-        acknowledge_recovery: bool,
-    },
-    /// Reconcile an interrupted migration and, after reboot, verify the
-    /// target init and finalize the durable record (live host only, explicit
-    /// operation — never automatic; design §10.3–§10.5, §12.2)
-    Resume,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -875,9 +804,7 @@ mod tests {
         for args in [
             &["system", "status"][..],
             &["system", "profile", "show"][..],
-            &["system", "plan"][..],
             &["system", "explain", "init-system"][..],
-            &["system", "migrate", "list"][..],
         ] {
             assert_eq!(
                 lock_need(&parsed_request(args)),
@@ -885,28 +812,6 @@ mod tests {
                 "{args:?} is a read-only system inspection",
             );
         }
-    }
-
-    #[test]
-    fn migration_apply_requires_an_explicit_system_plan_identity() {
-        let base = [
-            "nawa",
-            "system",
-            "migrate",
-            "apply",
-            "faseela-runit-to-systemd-v1",
-            "--from",
-            "init-system=runit",
-            "--to",
-            "init-system=systemd",
-            "--acknowledge-reboot",
-            "--acknowledge-recovery",
-        ];
-        assert!(Cli::try_parse_from(base).is_err());
-        let mut approved = base.to_vec();
-        let plan_id = format!("sp-{}", "a".repeat(64));
-        approved.extend(["--plan-id", plan_id.as_str()]);
-        assert!(Cli::try_parse_from(approved).is_ok());
     }
 
     #[test]

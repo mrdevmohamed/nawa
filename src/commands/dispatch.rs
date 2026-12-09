@@ -303,15 +303,10 @@ fn run_command(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             yes,
         } => {
             let repo_ref = resolve_repo(ctx, repo)?;
-            let observed = crate::application::features::system::detect::observe(
-                &ctx.root,
-                Path::new("/proc"),
-            );
-            crate::upgrade::upgrade_with_observation(
+            crate::upgrade::upgrade(
                 &ctx.root,
                 &repo_ref,
                 &ctx.recipes,
-                &observed,
                 &crate::upgrade::UpgradeOpts {
                     dry_run,
                     force,

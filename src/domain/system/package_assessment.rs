@@ -1,5 +1,5 @@
 //! Pure assessment of an already selected package operation. This never solves,
-//! authorizes a migration, or infers ABI compatibility from a version number.
+//! authorizes an init-system change, or infers ABI compatibility from a version number.
 
 use std::collections::{BTreeMap, BTreeSet};
 

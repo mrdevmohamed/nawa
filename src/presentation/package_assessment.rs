@@ -1,4 +1,4 @@
-//! Shared rendering for SystemPlan and ordinary repository upgrade assessment.
+//! Shared rendering for repository upgrade assessment.
 
 use std::collections::{BTreeMap, BTreeSet};
 
