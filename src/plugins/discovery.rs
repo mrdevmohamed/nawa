@@ -77,7 +77,6 @@ pub(crate) struct Discovered {
 pub(crate) fn discover(root_user: bool) -> Result<Vec<Discovered>> {
     let mut out: Vec<Discovered> = Vec::new();
     let mut seen_ids: BTreeMap<String, PathBuf> = BTreeMap::new();
-    let env = env_dirs();
     for dir in all_dirs() {
         let approved_for_root = system_dirs().contains(&dir);
         if root_user && !approved_for_root && !secure_admin_config(&dir) {
@@ -141,7 +140,6 @@ pub(crate) fn discover(root_user: bool) -> Result<Vec<Discovered>> {
             }
         }
     }
-    let _ = &env;
     Ok(out)
 }
 

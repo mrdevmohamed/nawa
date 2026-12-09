@@ -167,7 +167,10 @@ fn download_sources<'a>(
         }
         handles
             .into_iter()
-            .map(|h| h.join().expect("download thread panicked"))
+            .map(|h| match h.join() {
+                Ok(r) => r,
+                Err(_) => Err(anyhow::anyhow!("download thread panicked")),
+            })
             .collect::<Vec<Result<Fetched>>>()
     });
     let mut fetched: Vec<Fetched> = Vec::with_capacity(download_results.len());

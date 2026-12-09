@@ -252,7 +252,12 @@ pub(crate) fn undo_steps(steps: &[Step], bak_root: &Path) {
             Step::Replaced { dest, bak } => {
                 if std::fs::symlink_metadata(bak).is_ok() {
                     let _ = std::fs::remove_file(dest);
-                    let _ = std::fs::rename(bak, dest);
+                    if let Err(e) = std::fs::rename(bak, dest) {
+                        crate::nawa_warn!(
+                            "could not restore {} from its backup: {e:#}",
+                            dest.display()
+                        );
+                    }
                 }
             }
             Step::Db { dir, backup } => {
@@ -418,7 +423,9 @@ impl Tx {
         if let Some(j) = self.journal.as_mut() {
             // once COMMIT is durable the transaction counts as done: a crash
             // from here on only has bak leftovers to tidy, never to restore
-            let _ = j.mark_committed();
+            if let Err(e) = j.mark_committed() {
+                crate::nawa_warn!("could not mark the install journal committed: {e:#} (a later crash-recovery pass may try to roll this transaction back)");
+            }
         }
         let _ = std::fs::remove_dir_all(&self.bak_root);
         if let Some(j) = self.journal.take() {

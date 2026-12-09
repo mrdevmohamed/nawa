@@ -446,18 +446,22 @@ fn record_artifact(
                                 .ok()
                                 .map(|sf| artifact::key_fingerprint(&sf.embedded.to_bytes()))
                                 .unwrap_or_default();
-                            let _ = artifact::retain_detached_signature(
+                            if let Err(e) = artifact::retain_detached_signature(
                                 root,
                                 &digest,
                                 &sig,
                                 &fingerprint,
                                 true,
-                            );
+                            ) {
+                                crate::nawa_warn!("could not retain detached signature: {e:#}");
+                            }
                         }
                     }
                 }
                 _ => {
-                    let _ = artifact::save_provenance(root, &prov);
+                    if let Err(e) = artifact::save_provenance(root, &prov) {
+                        crate::nawa_warn!("could not record artifact provenance: {e:#}");
+                    }
                 }
             }
             Some(digest)
@@ -518,7 +522,7 @@ fn retire_obsolete_files(
                 Ok(_) => {
                     let _ = tx.remove(&p);
                 }
-                Err(_) => {}
+                Err(_) => {} // already gone — nothing to remove for it
             }
         }
     }

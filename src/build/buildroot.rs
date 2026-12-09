@@ -184,7 +184,6 @@ pub(super) fn build_env(
     sde: u64,
     fetch_env: &[(String, String)],
 ) -> (Vec<(String, String)>, &'static str) {
-    let _ = rec; // kept for symmetry with the other phases
     let (env_vars, env_prefix) = if opts.isolation >= Isolation::Env {
         let home = if sandboxed {
             format!("{}/home", sandbox_base.trim_end_matches('/'))

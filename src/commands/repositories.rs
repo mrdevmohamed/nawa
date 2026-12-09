@@ -298,7 +298,7 @@ pub(crate) fn cmd_clean(ctx: &crate::Ctx, category: &str, dry_run: bool) -> Resu
                         .file_name()
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_default();
-                    let Some(digest) = name
+                    let Some(_) = name
                         .strip_suffix(".nawa.tar.zst")
                         .map(str::to_string)
                         .and_then(|d| {
@@ -322,7 +322,6 @@ pub(crate) fn cmd_clean(ctx: &crate::Ctx, category: &str, dry_run: bool) -> Resu
                             .unwrap_or_default(),
                         name.strip_suffix(".nawa.tar.zst").unwrap_or(&name)
                     );
-                    let _ = digest;
                     if keep.contains(&full) {
                         if let Ok(md) = std::fs::metadata(&p) {
                             retained += md.len();

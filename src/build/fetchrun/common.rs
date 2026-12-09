@@ -475,6 +475,15 @@ pub(crate) fn copy_into_view(entry: &Path, view: &Path) -> Result<()> {
 /// Stream a fetch child's combined stdout (both run flavors exec
 /// `exec 2>&1` first) to the console — and to `<work>/<label>.log` when a
 /// log path is given (populate runs; the version probe stays silent) —
+/// Drain the failure tail, recovering its contents even if the reader thread
+/// panicked while holding the lock (a poisoned mutex still yields its data).
+fn drain_tail(tail: &std::sync::Mutex<std::collections::VecDeque<String>>) -> Vec<String> {
+    tail.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .drain(..)
+        .collect()
+}
+
 /// quoting the last lines on failure. Enforces the wall clock by polling:
 /// a plain run has no supervisor, and a sandboxed run gets the same second
 /// net (the sandbox itself kills the PID namespace, §12).
@@ -500,19 +509,20 @@ pub(crate) fn stream_and_wait(
     ));
     let tail_writer = std::sync::Arc::clone(&tail);
     let (reader_done_tx, reader_done_rx) = std::sync::mpsc::channel();
-    let reader = std::thread::spawn(move || {
+    let reader = std::thread::spawn(move || -> std::io::Result<()> {
         let mut r = std::io::BufReader::new(stdout);
         let mut buf = Vec::new();
         while r.read_until(b'\n', &mut buf).unwrap_or(0) > 0 {
             if let Some(f) = log.as_mut() {
-                let _ = f.write_all(&buf);
+                f.write_all(&buf)?;
             }
             {
                 let mut out = std::io::stdout().lock();
+                // A closed stdout (e.g. piped to `head`) must not fail the fetch.
                 let _ = out.write_all(&buf);
                 let _ = out.flush();
             }
-            let mut t = tail_writer.lock().unwrap();
+            let mut t = tail_writer.lock().unwrap_or_else(|e| e.into_inner());
             if t.len() == FAIL_TAIL_LINES {
                 t.pop_front();
             }
@@ -520,6 +530,7 @@ pub(crate) fn stream_and_wait(
             buf.clear();
         }
         let _ = reader_done_tx.send(());
+        Ok(())
     });
 
     let deadline = Instant::now() + Duration::from_secs(timeout_secs);
@@ -529,13 +540,14 @@ pub(crate) fn stream_and_wait(
             if reader_done_rx.recv_timeout(remaining).is_err() {
                 terminate_fetch_process(child, kill_process_group);
                 let _ = reader.join();
-                let t: Vec<String> = tail.lock().unwrap().drain(..).collect();
+                let t = drain_tail(&tail);
                 bail!("{label} exceeded NAWA_FETCH_TIMEOUT ({timeout_secs}s); a descendant retained stdout and the process tree was killed\n--- last output ---\n{}", t.join("\n"));
             }
             reader
                 .join()
-                .map_err(|_| anyhow::Error::msg("fetch log reader crashed"))?;
-            let t: Vec<String> = tail.lock().unwrap().drain(..).collect();
+                .map_err(|_| anyhow::Error::msg("fetch log reader crashed"))?
+                .context("write fetch log")?;
+            let t = drain_tail(&tail);
             if !status.success() {
                 bail!(
                     "{label} failed with status {status}\n--- last output ---\n{}",
@@ -547,7 +559,7 @@ pub(crate) fn stream_and_wait(
         if Instant::now() >= deadline {
             terminate_fetch_process(child, kill_process_group);
             let _ = reader.join();
-            let t: Vec<String> = tail.lock().unwrap().drain(..).collect();
+            let t = drain_tail(&tail);
             bail!("{label} exceeded NAWA_FETCH_TIMEOUT ({timeout_secs}s) and was killed\n--- last output ---\n{}", t.join("\n"));
         }
         std::thread::sleep(Duration::from_millis(100));

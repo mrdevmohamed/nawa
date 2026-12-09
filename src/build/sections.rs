@@ -145,9 +145,11 @@ pub(crate) fn run_section(
         if reader.read_until(b'\n', &mut buf)? == 0 {
             break;
         }
-        let _ = log.write_all(&buf);
+        log.write_all(&buf)
+            .context("write build section log")?;
         {
             let mut out = std::io::stdout().lock();
+            // A closed stdout (e.g. piped to `head`) must not fail the build.
             let _ = out.write_all(&buf);
             let _ = out.flush();
         }

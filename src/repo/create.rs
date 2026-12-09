@@ -172,7 +172,11 @@ pub(crate) fn create_index_with_locations_and_groups(
             bail!("{} has unknown package relations; rebuild with an explicit [relations] declaration before publishing schema-v5", path.display());
         }
         crate::nawa_success!("index -> {}-{}-{}", name, version, rel);
-        let file = path.file_name().unwrap().to_string_lossy().to_string();
+        let file = path
+            .file_name()
+            .ok_or_else(|| anyhow::anyhow!("archive path {} has no file name", path.display()))?
+            .to_string_lossy()
+            .to_string();
         let download_url = locations
             .as_ref()
             .and_then(|loc| loc.package_urls.get(&file).cloned());

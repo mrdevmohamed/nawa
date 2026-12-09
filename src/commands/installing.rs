@@ -364,7 +364,7 @@ pub(crate) fn installed_map(ctx: &Ctx) -> Result<std::collections::HashMap<Strin
 pub(crate) fn cmd_outdated(ctx: &Ctx) -> Result<()> {
     let known = ctx.load_all()?;
     let installed = db::Db::new(&ctx.root).installed()?;
-    let list = plan::outdated(&installed, &known);
+    let list = plan::outdated(&installed, &known)?;
     if list.is_empty() {
         crate::nawa_info!("everything is up to date ({} installed)", installed.len());
         return Ok(());
@@ -411,7 +411,7 @@ pub(crate) fn cmd_update(
         }
     }
     let list: Vec<db::Entry> = installed.values().cloned().collect();
-    let mut targets: Vec<String> = plan::outdated(&list, &known)
+    let mut targets: Vec<String> = plan::outdated(&list, &known)?
         .into_iter()
         .map(|(e, _)| e.name.clone())
         .filter(|n| names.is_empty() || names.contains(n))

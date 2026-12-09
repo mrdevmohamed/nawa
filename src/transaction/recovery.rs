@@ -23,7 +23,7 @@ pub(crate) fn reconcile(root: &Path, tx: u64) -> Result<Option<TransactionRecord
     let Some(state) = read_state(root, tx)? else {
         return Ok(None);
     };
-    let existing = super::history::load_record(root, tx).ok();
+    let existing = super::history::load_record_opt(root, tx)?;
     let db = crate::adapters::db::Db::new(root);
     let mut changes = Vec::new();
     let mut any_committed = false;
@@ -226,7 +226,7 @@ pub(crate) fn reconcile_incomplete(root: &Path) -> Result<Vec<String>> {
     let mut notes = Vec::new();
     for tx in journal::journaled_transactions(root)? {
         let pending = journal::pending_steps(root, tx)?;
-        let existing = super::history::load_record(root, tx).ok();
+        let existing = super::history::load_record_opt(root, tx)?;
         let final_record = existing.as_ref().is_some_and(|record| {
             matches!(
                 record.status().ok(),

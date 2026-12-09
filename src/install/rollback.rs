@@ -261,10 +261,8 @@ pub(crate) fn verify_retained_index_proof(root: &Path, digest: &str) -> Result<(
         .context("the retained signer key for this artifact is missing or invalid")?;
     let sig_path = dir.join(format!("{digest}.index.toml.sig"));
     if sig_path.exists() {
-        let sig = std::fs::read(&sig_path).context("read retained index signature")?;
         let sf = sign::read_sig_file(&sig_path)
             .with_context(|| format!("parse retained index signature {}", sig_path.display()))?;
-        let _ = sig;
         sign::verify_bytes(&index_bytes, &key, &sf.sig)
             .context("the retained repository index no longer verifies against its signature")?;
     } else {

@@ -498,6 +498,16 @@ pub(crate) fn load_record(root: &Path, id: u64) -> Result<TransactionRecord> {
     TransactionRecord::from_toml(&raw).with_context(|| format!("transaction {id} is corrupt"))
 }
 
+/// Load one record by id, returning `Ok(None)` when no record exists yet.
+/// A present-but-unreadable record is an error, not a missing record:
+/// crash recovery must not mistake a corrupt record for "nothing happened".
+pub(crate) fn load_record_opt(root: &Path, id: u64) -> Result<Option<TransactionRecord>> {
+    if !transaction_path(root, id).exists() {
+        return Ok(None);
+    }
+    load_record(root, id).map(Some)
+}
+
 /// List every record, oldest first (by numeric id, not by filename alone).
 pub(crate) fn list_records(root: &Path) -> Result<Vec<TransactionRecord>> {
     let dir = transactions_dir(root);
