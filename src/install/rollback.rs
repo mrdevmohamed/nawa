@@ -303,7 +303,8 @@ pub(crate) fn verify_retained_detached_proof(root: &Path, digest: &str) -> Resul
         .context("the retained detached signature no longer verifies")
 }
 
-#[allow(dead_code)] // convenience wrapper over remove_with
+/// Test-only convenience wrapper over [`remove_with`].
+#[cfg(test)]
 pub(crate) fn remove(name: &str, root: &Path) -> Result<()> {
     remove_with(name, root, false)
 }
@@ -316,6 +317,7 @@ pub(crate) fn remove(name: &str, root: &Path) -> Result<()> {
 /// update fails; the db entry is only dropped once every file has been moved.
 /// A failure to move any file aborts the removal instead of silently
 /// leaving a half-removed package behind.
+#[cfg(test)] // only the unit tests remove without a file journal
 pub(crate) fn remove_with(name: &str, root: &Path, force: bool) -> Result<()> {
     remove_with_linked(name, root, force, None)
 }

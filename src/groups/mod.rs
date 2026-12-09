@@ -28,7 +28,7 @@ pub(crate) fn check_group_id(id: &str) -> Result<()> {
 /// One published group definition (authenticated through the repository
 /// index reference, roadmap §9.2). Constructed by the group command layer
 /// (Phase 5 CLI).
-#[allow(dead_code)]
+#[allow(dead_code)] // `description` is a serde format field: parsed, never read in-process
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct GroupDefinition {
     pub schema: u32,
@@ -47,7 +47,6 @@ pub(crate) struct GroupDefinition {
     pub optional: Vec<String>,
 }
 
-#[allow(dead_code)]
 impl GroupDefinition {
     /// Validate the whole definition: schema, ids, package names and the
     /// no-duplicates-within-a-category rule (duplicates ACROSS categories
@@ -80,6 +79,7 @@ impl GroupDefinition {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn from_toml(raw: &str) -> Result<Self> {
         let g: GroupDefinition = toml::from_str(raw).context("corrupt group definition")?;
         g.validate()?;

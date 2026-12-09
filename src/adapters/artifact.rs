@@ -296,15 +296,6 @@ pub(crate) enum Authentication {
 }
 
 impl Authentication {
-    /// True when the artifact carries cryptographic publisher proof.
-    #[allow(dead_code)] // used by history/undo reporting in later phases
-    pub fn is_authenticated(self) -> bool {
-        matches!(
-            self,
-            Authentication::SignedIndex | Authentication::DetachedSignature
-        )
-    }
-
     pub fn as_str(self) -> &'static str {
         match self {
             Authentication::SignedIndex => "signed-index",
@@ -407,11 +398,6 @@ pub(crate) struct SignatureProof {
 }
 
 impl Provenance {
-    #[allow(dead_code)] // used by history/undo reporting in later phases
-    pub fn auth(&self) -> Result<Authentication> {
-        Authentication::parse(&self.authentication)
-    }
-
     pub fn new(auth: Authentication, digest: &str, size: u64) -> Self {
         Provenance {
             schema: 1,
@@ -736,8 +722,7 @@ mod tests {
         });
         let raw = prov.to_toml().unwrap();
         let back = Provenance::from_toml(&raw).unwrap();
-        assert_eq!(back.auth().unwrap(), Authentication::SignedIndex);
-        assert!(back.auth().unwrap().is_authenticated());
+        assert_eq!(back.authentication, Authentication::SignedIndex.as_str());
         assert_eq!(back.repository.unwrap().id, "faseela");
 
         // unsupported schema is rejected
@@ -748,7 +733,10 @@ mod tests {
         assert!(Provenance::from_toml(&bad).is_err());
 
         let unsigned = Provenance::new(Authentication::UnsignedBootstrap, &"b".repeat(64), 1);
-        assert!(!unsigned.auth().unwrap().is_authenticated());
+        assert_eq!(
+            unsigned.authentication,
+            Authentication::UnsignedBootstrap.as_str()
+        );
     }
 
     #[test]

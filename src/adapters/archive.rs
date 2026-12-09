@@ -47,7 +47,7 @@ impl Hooks {
 }
 
 /// Create a package archive from a staging directory (`pkgdir`).
-#[allow(dead_code)] // convenience wrapper; the build engine uses create_with_normalisation
+#[cfg(test)] // test-only convenience wrapper; the build engine uses create_with_normalisation
 pub(crate) fn create(pkgdir: &Path, pkginfo: &str, out: &Path) -> Result<()> {
     create_with_normalisation(pkgdir, pkginfo, None, out, None)
 }

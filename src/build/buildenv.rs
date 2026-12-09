@@ -72,10 +72,10 @@ pub(crate) const BUILD_PATH: &str = "/usr/bin:/usr/sbin";
 /// the §4.2 default when the build base is the pinned `/build`.
 pub(crate) const SANDBOX_HOME: &str = "/build/home";
 /// Where the sources live inside a sandboxed build.
-#[allow(dead_code)] // referenced by the whitelist test and the docs
+#[cfg(test)] // only the whitelist test uses these paths
 pub(crate) const SANDBOX_SRC: &str = "/build/src";
 /// Where `DESTDIR` (`%{pkgdir}`) points inside a sandboxed build.
-#[allow(dead_code)] // referenced by the whitelist test and the docs
+#[cfg(test)] // only the whitelist test uses these paths
 pub(crate) const SANDBOX_PKG: &str = "/build/pkg";
 
 /// Everything a build section sees, as a sorted list of key/value pairs.

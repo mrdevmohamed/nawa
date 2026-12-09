@@ -74,7 +74,6 @@ pub(crate) enum StepAction {
 
 impl StepAction {
     /// Stable serialization of the step action.
-    #[allow(dead_code)]
     pub fn as_str(self) -> &'static str {
         match self {
             StepAction::Install => "install",
@@ -100,27 +99,6 @@ pub(crate) enum StepStatus {
     /// Committed, but the package hook failed afterwards. The package files
     /// were NOT rolled back — record that honestly.
     CommittedHookFailed,
-}
-
-impl StepStatus {
-    /// Stable serialization of the step status.
-    #[allow(dead_code)]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            StepStatus::Committed => "committed",
-            StepStatus::Skipped => "skipped",
-            StepStatus::Failed => "failed",
-            StepStatus::CommittedHookFailed => "committed-hook-failed",
-        }
-    }
-
-    #[allow(dead_code)]
-    pub fn committed(self) -> bool {
-        matches!(
-            self,
-            StepStatus::Committed | StepStatus::CommittedHookFailed
-        )
-    }
 }
 
 /// Snapshot of one package's identity at a point in time.
