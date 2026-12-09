@@ -14,8 +14,8 @@ use crate::fetch::{self, RepoRef};
 use crate::repo;
 
 use super::verify::{
-    check_archive_matches_index, check_index_freshness, require_trust_for_remote,
-    validate_entry_filename,
+    require_trust_for_remote, validate_archive_matches_index, validate_entry_filename,
+    validate_index_freshness,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,7 +133,7 @@ fn open_repo_dir(
 
     // Only an index authenticated by a configured trusted key advances the
     // newest-index marker used to prevent remote repository rollback.
-    check_index_freshness(&repo_dir, &index, remote, force, trusted, persist_seen)?;
+    validate_index_freshness(&repo_dir, &index, remote, force, trusted, persist_seen)?;
     Ok(OpenRepo {
         dir: repo_dir,
         base_url,
@@ -447,6 +447,6 @@ pub(crate) fn fetch_entry(
     }
     // the archive must be the package/version the index promised
     // (blocks replaying an older signed archive as an "upgrade")
-    check_archive_matches_index(&src, re, open.index.repository.is_some())?;
+    validate_archive_matches_index(&src, re, open.index.repository.is_some())?;
     Ok(src)
 }

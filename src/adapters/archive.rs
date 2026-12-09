@@ -328,7 +328,7 @@ pub(crate) fn parse_pkginfo(s: &str) -> Result<std::collections::HashMap<String,
     }
     match map.get("pkgname") {
         None => anyhow::bail!(".PKGINFO missing pkgname"),
-        Some(n) => crate::adapters::db::check_name(n)?,
+        Some(n) => crate::adapters::db::validate_name(n)?,
     }
     if let Some(v) = map.get("pkgver") {
         if !crate::adapters::db::valid_version(v) {

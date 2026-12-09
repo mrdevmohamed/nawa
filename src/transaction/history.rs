@@ -250,19 +250,19 @@ impl TransactionRecord {
         }
         parse_status(&self.status)?;
         for c in &self.package_changes {
-            db::check_name(&c.name)?;
+            db::validate_name(&c.name)?;
             if let Some(b) = &c.before {
-                check_state(self.id, &c.name, "before", b)?;
+                validate_state(self.id, &c.name, "before", b)?;
             }
             if let Some(a) = &c.after {
-                check_state(self.id, &c.name, "after", a)?;
+                validate_state(self.id, &c.name, "after", a)?;
             }
             if !a_artifact_ok(c.before.as_ref()) || !a_artifact_ok(c.after.as_ref()) {
                 bail!("transaction {} has an invalid artifact reference", self.id);
             }
         }
         for g in &self.groups {
-            crate::groups::check_group_id(g)?;
+            crate::groups::validate_group_id(g)?;
         }
         Ok(())
     }
@@ -278,7 +278,7 @@ impl TransactionRecord {
     }
 }
 
-fn check_state(id: u64, name: &str, kind: &str, state: &PackageState) -> Result<()> {
+fn validate_state(id: u64, name: &str, kind: &str, state: &PackageState) -> Result<()> {
     if let Some(v) = &state.version {
         if !v.is_empty() && !db::valid_version(v) {
             bail!("transaction {id} has an invalid {kind}-version for {name}");

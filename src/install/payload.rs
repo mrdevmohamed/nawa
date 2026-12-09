@@ -109,9 +109,9 @@ pub(crate) fn install_archive_payload(
             })
             .cloned()
             .collect();
-        check_file_conflicts(&tmp, root, &name, &init_paths, &owners, &db)?;
+        validate_file_conflicts(&tmp, root, &name, &init_paths, &owners, &db)?;
     } else {
-        check_file_conflicts(&tmp, root, &name, &staged_files, &owners, &db)?;
+        validate_file_conflicts(&tmp, root, &name, &staged_files, &owners, &db)?;
     }
 
     // ---- remember the previous version for rollback -------------------------
@@ -318,7 +318,7 @@ struct PackageIdentity<'a> {
 /// Fail when the staged tree would overwrite a file another package owns.
 /// Directories merge silently, and a symlink that already points where this
 /// package wants it is a no-op.
-fn check_file_conflicts(
+fn validate_file_conflicts(
     tmp: &Path,
     root: &Path,
     name: &str,
@@ -835,7 +835,7 @@ mod legacy_init_conflict_tests {
         let owners = db.file_owners().unwrap();
         let staged_files = vec!["/usr/bin/init".to_string()];
 
-        let error = check_file_conflicts(&staged, &root, "systemd", &staged_files, &owners, &db)
+        let error = validate_file_conflicts(&staged, &root, "systemd", &staged_files, &owners, &db)
             .expect_err("ordinary installation must not take the legacy init entry point");
 
         assert!(error.to_string().contains("/usr/bin/init"));

@@ -165,7 +165,7 @@ pub(crate) fn valid_version(v: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '_' | '.' | '-' | '~' | ':'))
 }
 
-pub(crate) fn check_name(n: &str) -> Result<()> {
+pub(crate) fn validate_name(n: &str) -> Result<()> {
     if !valid_name(n) {
         bail!(
             "invalid package name `{}` (allowed: letters, digits and + _ . -)",
@@ -201,7 +201,7 @@ impl Db {
 
     /// `pkg_dir` for names that come from outside (archives, CLI): validated.
     fn checked_dir(&self, name: &str) -> Result<PathBuf> {
-        check_name(name)?;
+        validate_name(name)?;
         Ok(self.pkg_dir(name))
     }
 
@@ -306,7 +306,7 @@ impl Db {
         std::fs::read_to_string(self.checked_dir(name).ok()?.join("pkginfo")).ok()
     }
 
-    pub fn remove(&self, name: &str) -> Result<()> {
+    pub fn remove_record(&self, name: &str) -> Result<()> {
         let dir = self.checked_dir(name)?;
         if dir.exists() {
             std::fs::remove_dir_all(dir)?;
@@ -385,7 +385,7 @@ mod tests {
         let db = Db::new(&base);
         assert!(db.entry("../../x").is_err());
         assert!(db.files("..").is_err());
-        assert!(db.remove("../..").is_err());
+        assert!(db.remove_record("../..").is_err());
         let e = Entry {
             name: "../evil".into(),
             version: "1".into(),

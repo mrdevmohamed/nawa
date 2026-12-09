@@ -139,7 +139,15 @@ fn installed_snapshot(
     }
 }
 
+/// Dispatch one parsed command. The match is split into three family
+/// functions so each stays readable; a new `Cmd` variant belongs in
+/// exactly one family, and the chain below forwards the rest.
 fn run_command(ctx: &Ctx, cmd: Cmd) -> Result<()> {
+    run_package_command(ctx, cmd)
+}
+
+/// Package lifecycle: build, install, query, remove, upgrade, history.
+fn run_package_command(ctx: &Ctx, cmd: Cmd) -> Result<()> {
     match cmd {
         Cmd::Build {
             name,
@@ -240,6 +248,35 @@ fn run_command(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             json,
             no_suggest,
         ),
+        Cmd::Upgrade {
+            repo,
+            dry_run,
+            force,
+            allow_unsigned,
+            yes,
+        } => {
+            let repo_ref = resolve_repo(ctx, repo)?;
+            crate::upgrade::upgrade(
+                &ctx.root,
+                &repo_ref,
+                &ctx.recipes,
+                &crate::upgrade::UpgradeOpts {
+                    dry_run,
+                    force,
+                    allow_unsigned,
+                    yes,
+                },
+            )
+        }
+        Cmd::Rollback { name } => crate::install::rollback(&name, &ctx.root),
+        Cmd::History { action, limit } => cmd_history(ctx, action, limit),
+        other => run_repo_command(ctx, other),
+    }
+}
+
+/// Repository, signing and fetching commands.
+fn run_repo_command(ctx: &Ctx, cmd: Cmd) -> Result<()> {
+    match cmd {
         Cmd::RepoCreate {
             dir,
             out,
@@ -295,26 +332,6 @@ fn run_command(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             Ok(())
         }
         Cmd::Trust { keyfile } => cmd_trust(ctx, &keyfile),
-        Cmd::Upgrade {
-            repo,
-            dry_run,
-            force,
-            allow_unsigned,
-            yes,
-        } => {
-            let repo_ref = resolve_repo(ctx, repo)?;
-            crate::upgrade::upgrade(
-                &ctx.root,
-                &repo_ref,
-                &ctx.recipes,
-                &crate::upgrade::UpgradeOpts {
-                    dry_run,
-                    force,
-                    allow_unsigned,
-                    yes,
-                },
-            )
-        }
         Cmd::Sync {
             repo,
             force,
@@ -369,6 +386,13 @@ fn run_command(ctx: &Ctx, cmd: Cmd) -> Result<()> {
         Cmd::Clean { category, dry_run } => {
             crate::commands::repositories::cmd_clean(ctx, &category, dry_run)
         }
+        other => run_admin_command(ctx, other),
+    }
+}
+
+/// Groups, plugins, configuration, system and misc commands.
+fn run_admin_command(ctx: &Ctx, cmd: Cmd) -> Result<()> {
+    match cmd {
         Cmd::Group { action } => match action {
             GroupCmd::List => cmd_group_list(ctx),
             GroupCmd::Info { id } => cmd_group_info(ctx, &id),
@@ -389,8 +413,6 @@ fn run_command(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             PluginCmd::Run { id, command, args } => cmd_plugin_run(ctx, &id, &command, &args),
         },
         Cmd::External(values) => cmd_plugin_external(ctx, values),
-        Cmd::Rollback { name } => crate::install::rollback(&name, &ctx.root),
-        Cmd::History { action, limit } => cmd_history(ctx, action, limit),
         Cmd::Config { action } => match action {
             ConfigCmd::Show => cmd_config_show(ctx),
         },
@@ -406,6 +428,7 @@ fn run_command(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             std::process::exit(code);
         }
         Cmd::SandboxProbe { op } => cmd_sandbox_probe(op),
+        _other => unreachable!("every Cmd variant is handled by one dispatch family"),
     }
 }
 

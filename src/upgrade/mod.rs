@@ -467,8 +467,8 @@ pub mod verify;
 pub(crate) use order::order_with_fallback;
 #[cfg(test)]
 pub(crate) use verify::{
-    check_archive_matches_index, check_index_freshness, require_trust_for_remote,
-    validate_entry_filename,
+    require_trust_for_remote, validate_archive_matches_index, validate_entry_filename,
+    validate_index_freshness,
 };
 
 #[cfg(test)]
@@ -785,12 +785,12 @@ mod tests {
             provides: None,
             relations: None,
         };
-        assert!(check_archive_matches_index(&a, &ok, false).is_ok());
+        assert!(validate_archive_matches_index(&a, &ok, false).is_ok());
         let newer = repo::RepoEntry {
             version: "2.0".into(),
             ..ok.clone()
         };
-        assert!(check_archive_matches_index(&a, &newer, false).is_err());
+        assert!(validate_archive_matches_index(&a, &newer, false).is_err());
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -856,16 +856,16 @@ mod tests {
             groups: None,
             packages: vec![],
         };
-        assert!(check_index_freshness(&base, &idx(100), true, false, true, true).is_err());
-        assert!(check_index_freshness(&base, &idx(300), true, false, true, true).is_ok());
+        assert!(validate_index_freshness(&base, &idx(100), true, false, true, true).is_err());
+        assert!(validate_index_freshness(&base, &idx(300), true, false, true, true).is_ok());
         assert_eq!(
             std::fs::read_to_string(base.join("index.seen")).unwrap(),
             "300"
         );
         // local repos are not tracked
-        assert!(check_index_freshness(&base, &idx(1), false, false, true, true).is_ok());
+        assert!(validate_index_freshness(&base, &idx(1), false, false, true, true).is_ok());
         // an unauthenticated index must not move the marker
-        assert!(check_index_freshness(&base, &idx(999), true, false, false, true).is_ok());
+        assert!(validate_index_freshness(&base, &idx(999), true, false, false, true).is_ok());
         assert_eq!(
             std::fs::read_to_string(base.join("index.seen")).unwrap(),
             "300"
@@ -916,10 +916,10 @@ mod tests {
             groups: None,
             packages: vec![],
         };
-        assert!(check_index_freshness(&base, &idx, true, false, true, true).is_err());
-        assert!(check_index_freshness(&base, &idx, true, true, true, true).is_ok());
+        assert!(validate_index_freshness(&base, &idx, true, false, true, true).is_err());
+        assert!(validate_index_freshness(&base, &idx, true, true, true, true).is_ok());
         // local repos only warn
-        assert!(check_index_freshness(&base, &idx, false, false, true, true).is_ok());
+        assert!(validate_index_freshness(&base, &idx, false, false, true, true).is_ok());
         let _ = std::fs::remove_dir_all(&base);
     }
     #[test]
@@ -939,7 +939,7 @@ mod tests {
             packages: vec![],
         };
         // a clock that runs behind the publisher still gets a usable index ...
-        assert!(check_index_freshness(&base, &idx, true, false, true, true).is_ok());
+        assert!(validate_index_freshness(&base, &idx, true, false, true, true).is_ok());
         // ... but the future value is never recorded as the newest seen
         assert!(!base.join("index.seen").exists());
 
@@ -951,7 +951,7 @@ mod tests {
             groups: None,
             packages: vec![],
         };
-        assert!(check_index_freshness(&base, &current, true, false, true, true).is_ok());
+        assert!(validate_index_freshness(&base, &current, true, false, true, true).is_ok());
         assert_eq!(
             std::fs::read_to_string(base.join("index.seen")).unwrap(),
             now.saturating_sub(1).to_string()

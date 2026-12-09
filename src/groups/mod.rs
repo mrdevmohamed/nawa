@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 
 /// Group ids become file names under `var/lib/nawa/groups/installed/`, so
 /// they use the same conservative alphabet as package names.
-pub(crate) fn check_group_id(id: &str) -> Result<()> {
+pub(crate) fn validate_group_id(id: &str) -> Result<()> {
     if !crate::adapters::db::valid_name(id) {
         bail!(
             "invalid group id `{}` (allowed: letters, digits and + _ . -)",
@@ -55,7 +55,7 @@ impl GroupDefinition {
         if self.schema != 1 {
             bail!("unsupported group schema {} (expected 1)", self.schema);
         }
-        check_group_id(&self.id)?;
+        validate_group_id(&self.id)?;
         if self.name.trim().is_empty() {
             bail!("group {} has an empty display name", self.id);
         }
@@ -68,7 +68,7 @@ impl GroupDefinition {
             };
             let mut seen = BTreeSet::new();
             for p in list {
-                crate::adapters::db::check_name(p).with_context(|| {
+                crate::adapters::db::validate_name(p).with_context(|| {
                     format!("group {} has an invalid {list_name} member", self.id)
                 })?;
                 if !seen.insert(p.clone()) {
@@ -174,9 +174,9 @@ default = ["sway"]
 
     #[test]
     fn ids_and_members_are_validated() {
-        assert!(check_group_id("development").is_ok());
-        assert!(check_group_id("../evil").is_err());
-        assert!(check_group_id("").is_err());
+        assert!(validate_group_id("development").is_ok());
+        assert!(validate_group_id("../evil").is_err());
+        assert!(validate_group_id("").is_err());
 
         let good = r#"
 schema = 1

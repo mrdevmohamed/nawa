@@ -33,7 +33,7 @@ pub(crate) fn offline() -> bool {
 /// The gate itself. `download` / `download_opt` pass `offline()`; the unit
 /// tests pass the flag explicitly so they never race the process-wide
 /// switch other tests share.
-pub(crate) fn check_offline(url: &str, offline: bool) -> Result<()> {
+pub(crate) fn validate_offline(url: &str, offline: bool) -> Result<()> {
     if offline {
         bail!(
             "offline mode: {url} is not in the pre-fetch cache — \
@@ -269,7 +269,7 @@ fn fetch_to_file(agent: &ureq::Agent, url: &str, dest: &Path, attempts: u32) -> 
 /// Download `url` into `dest` with the in-process HTTP stack
 /// (retries + fail on HTTP error — including 4xx, like `curl -f`).
 pub(crate) fn download(url: &str, dest: &Path) -> Result<()> {
-    check_offline(url, offline())?;
+    validate_offline(url, offline())?;
     let a = agent();
     match fetch_to_file(&a, url, dest, DOWNLOAD_ATTEMPTS)? {
         Outcome::Downloaded => Ok(()),
@@ -282,7 +282,7 @@ pub(crate) fn download(url: &str, dest: &Path) -> Result<()> {
 /// Server errors (5xx) are retried and still surface as an error, so a
 /// broken mirror can no longer make a signature look unpublished.
 pub(crate) fn download_opt(url: &str, dest: &Path) -> Result<bool> {
-    check_offline(url, offline())?;
+    validate_offline(url, offline())?;
     let a = agent();
     Ok(matches!(
         fetch_to_file(&a, url, dest, OPT_ATTEMPTS)?,

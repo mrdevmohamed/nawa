@@ -129,7 +129,7 @@ completions and package behavior are unchanged by the moves.
 | `cli/` (`mod`,`args`,`completions`) | **current:** clap enums, completions; lock policy moved to `application::lifecycle` as a typed `Request` → `LockNeed` | application owns the policy; no CLI types cross the boundary |
 | `ctx.rs` | `Ctx` (resolved root/recipes/builddir/profiles + config), `resolve_mode`, `resolve_repo` | wiring helper |
 | `config.rs` (709) | layered nawa.toml (defaults → system → local → env), `InstallMode`, trust keys, sources | adapter + model in one |
-| `db.rs` (419) | installed-package **persistence** (TOML desc/files/hashes) *and* pure identity rules (`valid_name`, `valid_version`, `check_name`, `Entry`, `InstallReason`, legacy date normalization) | mixed: domain invariants inside the database adapter |
+| `db.rs` (419) | installed-package **persistence** (TOML desc/files/hashes) *and* pure identity rules (`valid_name`, `valid_version`, `validate_name`, `Entry`, `InstallReason`, legacy date normalization) | mixed: domain invariants inside the database adapter |
 | `plan.rs` (429) | pure install planning (`install_plan`, `outdated`, `orphans`, `removal_order`, `Why`) — but typed over `db::Entry` | see §3.2 |
 | `deps.rs` (223) | pure DFS build-order resolution over recipes | already pure |
 | `version.rs` | `vercmp` version comparison | pure |
@@ -186,7 +186,7 @@ upgrade    -> db transaction repo sign groups fetch recipe color archive install
               version confirm interrupt deps diag sys
 plan       -> db(6) recipe version suggest          (db::Entry inside planning)
 recipe     -> db(2) slim suggest                    (name validation from db.rs)
-archive    -> db(2) fswalk interrupt                (check_name from db.rs)
+archive    -> db(2) fswalk interrupt                (validate_name from db.rs)
 deps       -> suggest recipe
 build      -> sandbox closure recipe buildenv assets fetchrun lint sources
               config slim fetch db archive
@@ -211,7 +211,7 @@ service    -> sys                                    (geteuid check)
      record is the planner's input type.
   2. **Package identity validation lives in `db.rs`** — `recipe::model`
      (Recipe deserialization), `archive.rs` (`.PKGINFO` parsing) and
-     `plan.rs` (through Entry) all call `db::valid_name`/`check_name`,
+     `plan.rs` (through Entry) all call `db::valid_name`/`validate_name`,
      making the *database adapter* the owner of a domain invariant.
   3. **`cli.rs` owns lock policy** (`lock_mode`) — the CLI layer decides
      which commands take which database locks, and `main.rs` implements

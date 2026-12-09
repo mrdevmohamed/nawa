@@ -41,7 +41,7 @@ fn installed_dir(root: &Path) -> PathBuf {
 }
 
 fn record_path(root: &Path, group_id: &str) -> Result<PathBuf> {
-    super::check_group_id(group_id)?;
+    super::validate_group_id(group_id)?;
     Ok(installed_dir(root).join(format!("{group_id}.toml")))
 }
 
@@ -51,9 +51,9 @@ pub(crate) fn save(root: &Path, record: &MembershipRecord) -> Result<()> {
     if record.schema != 1 {
         anyhow::bail!("unsupported membership schema {}", record.schema);
     }
-    super::check_group_id(&record.group_id)?;
+    super::validate_group_id(&record.group_id)?;
     for p in &record.packages {
-        crate::adapters::db::check_name(p)
+        crate::adapters::db::validate_name(p)
             .with_context(|| format!("group {} has an invalid member", record.group_id))?;
     }
     let path = record_path(root, &record.group_id)?;
@@ -83,7 +83,7 @@ pub(crate) fn load(root: &Path, group_id: &str) -> Result<Option<MembershipRecor
 
 /// Remove a membership record (the group is no longer installed). The
 /// packages themselves are removed by the group-remove plan, not here.
-pub(crate) fn remove(root: &Path, group_id: &str) -> Result<()> {
+pub(crate) fn remove_membership(root: &Path, group_id: &str) -> Result<()> {
     let path = record_path(root, group_id)?;
     if path.exists() {
         std::fs::remove_file(&path)
@@ -159,7 +159,7 @@ mod tests {
         assert!(!without_dev.contains("gcc"));
         assert!(without_dev.contains("pipewire"));
 
-        remove(&root, "desktop").unwrap();
+        remove_membership(&root, "desktop").unwrap();
         assert!(load(&root, "desktop").unwrap().is_none());
         assert_eq!(load_all(&root).unwrap().len(), 1);
         let _ = std::fs::remove_dir_all(&base);

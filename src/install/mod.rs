@@ -201,7 +201,7 @@ pub(crate) fn install_archive_from_index_proof(
         let from_archive = archive::load_pkginfo(snapshot.path()).with_context(|| {
             format!("read .PKGINFO from verified {}", snapshot.path().display())
         })?;
-        crate::domain::package::metadata::check_chain(expected, &from_archive)
+        crate::domain::package::metadata::validate_chain(expected, &from_archive)
             .map_err(anyhow::Error::msg)
             .with_context(|| {
                 format!(
@@ -260,7 +260,7 @@ pub(crate) fn inspect_archive_state(
         .with_context(|| format!("read package metadata from {}", archive_path.display()))?;
     let name = info.get("pkgname").cloned().unwrap_or_default();
     let version = info.get("pkgver").cloned().unwrap_or_default();
-    crate::adapters::db::check_name(&name)?;
+    crate::adapters::db::validate_name(&name)?;
     if !crate::adapters::db::valid_version(&version) {
         bail!(
             "archive {} has an invalid package version {:?}",
@@ -306,7 +306,8 @@ pub(crate) use hooks::{exists_in_root, hook_needs_retry, resolve_in_root, retry_
 pub(crate) use journal::FileJournalId;
 pub(crate) use payload::install_archive_payload;
 pub(crate) use rollback::{
-    remove_with_linked, rollback, verify_retained_detached_proof, verify_retained_index_proof,
+    remove_package_with_linked, rollback, verify_retained_detached_proof,
+    verify_retained_index_proof,
 };
 pub(crate) use step::{record_install_outcome, record_remove_outcome};
 
@@ -315,7 +316,7 @@ pub(crate) use hooks::{save_hook_status, save_hooks, HookStatus};
 #[cfg(test)]
 pub(crate) use journal::{dec, enc, recover, Tx};
 #[cfg(test)]
-pub(crate) use rollback::{remove, remove_with};
+pub(crate) use rollback::{remove_package, remove_package_with};
 
 #[cfg(test)]
 mod tests {
@@ -359,7 +360,7 @@ mod tests {
             )
             .unwrap();
 
-            let error = remove_with(name, &root, true).unwrap_err();
+            let error = remove_package_with(name, &root, true).unwrap_err();
             assert!(
                 format!("{error:#}").contains("protected core package"),
                 "{name}: {error:#}"
@@ -688,7 +689,7 @@ mod tests {
         )
         .unwrap();
         claim_bin_dir(&root, "zshadow");
-        remove_with("zshadow", &root, true).unwrap();
+        remove_package_with("zshadow", &root, true).unwrap();
         assert_eq!(
             std::fs::read_link(root.join("bin")).unwrap(),
             Path::new("usr/bin")
@@ -1026,7 +1027,7 @@ mod tests {
             crate::adapters::db::InstallReason::Explicit,
         )
         .unwrap();
-        remove("gone", &root).unwrap();
+        remove_package("gone", &root).unwrap();
         assert!(!root.join("usr/bin/gone").exists());
         rollback("gone", &root).unwrap();
         assert_eq!(std::fs::read(root.join("usr/bin/gone")).unwrap(), b"x");
@@ -1102,9 +1103,9 @@ mod tests {
         )
         .unwrap();
 
-        assert!(remove("libx", &root).is_err());
+        assert!(remove_package("libx", &root).is_err());
         assert!(root.join("usr/lib/libx").exists());
-        remove_with("libx", &root, true).unwrap();
+        remove_package_with("libx", &root, true).unwrap();
         assert!(!root.join("usr/lib/libx").exists());
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -1522,7 +1523,7 @@ mod tests {
         .unwrap();
 
         interrupt::simulate_interrupt();
-        let err = remove_with("demo", &root, false).unwrap_err();
+        let err = remove_package_with("demo", &root, false).unwrap_err();
         interrupt::clear_simulated_interrupt();
 
         assert!(err.downcast_ref::<interrupt::Interrupted>().is_some());

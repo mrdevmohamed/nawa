@@ -27,7 +27,7 @@ pub(crate) fn require_trust_for_remote(root: &Path, url: &str, allow_unsigned: b
 /// Rollback / freeze protection for the (signed) index timestamp.
 /// Remote repos remember the newest `generated` value seen in the cache dir
 /// and refuse anything older; a very old index only produces a warning.
-pub(crate) fn check_index_freshness(
+pub(crate) fn validate_index_freshness(
     repo_dir: &Path,
     index: &repo::Index,
     remote: bool,
@@ -100,7 +100,7 @@ pub(crate) fn check_index_freshness(
 }
 
 /// The `.PKGINFO` inside the archive must agree with the index entry.
-pub(crate) fn check_archive_matches_index(
+pub(crate) fn validate_archive_matches_index(
     archive: &Path,
     re: &repo::RepoEntry,
     strict_v2: bool,

@@ -65,7 +65,7 @@ LEGACY_PRESENTATION_IMPORTS = {
 # policy. These are the supported composition seams, not a folder-wide grant.
 FEATURE_BOUNDARIES = {
     # Package planning consumes the effective system profile policy.
-    ("application/features/package/plan_install.rs", "system"),
+    ("application/features/package/plan_execution.rs", "system"),
 }
 
 

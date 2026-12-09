@@ -68,6 +68,21 @@ impl Index {
 
     /// Validate schema and the stronger invariants required by v2.
     pub fn validate(&self) -> Result<()> {
+        let Some((meta, per_package_url)) = self.repository_meta()? else {
+            return Ok(()); // v1: retain the historical parser/policy
+        };
+        self.validate_generated_expires()?;
+        self.validate_groups()?;
+        self.validate_packages(meta, per_package_url)?;
+        self.validate_recipes(per_package_url)?;
+        Ok(())
+    }
+
+    /// Repository header: the schema-v5 gate for package relations, the
+    /// v1 short-circuit, and the fixed header fields. Returns the header
+    /// plus whether per-package download URLs apply (schema-v3+), or
+    /// `None` for a v1 index.
+    fn repository_meta(&self) -> Result<Option<(&RepositoryMeta, bool)>> {
         if self.repository.as_ref().map(|m| m.schema) != Some(INDEX_SCHEMA_V5)
             && self.packages.iter().any(|p| p.relations.is_some())
         {
@@ -78,7 +93,7 @@ impl Index {
                 if self.groups.is_some() {
                     bail!("group metadata requires a signed schema-v2/v3 repository index");
                 }
-                return Ok(()); // v1: retain the historical parser/policy
+                return Ok(None); // v1: retain the historical parser/policy
             }
             Some(meta) => meta,
         };
@@ -125,6 +140,10 @@ impl Index {
             );
         }
 
+        Ok(Some((meta, per_package_url)))
+    }
+
+    fn validate_generated_expires(&self) -> Result<()> {
         let generated = self
             .generated
             .context("schema-v2 index is missing generated")?;
@@ -132,7 +151,10 @@ impl Index {
         if generated == 0 || expires <= generated {
             bail!("schema-v2 index has invalid generated/expires timestamps");
         }
+        Ok(())
+    }
 
+    fn validate_groups(&self) -> Result<()> {
         if let Some(groups) = &self.groups {
             if groups.schema != 1 {
                 bail!(
@@ -149,7 +171,10 @@ impl Index {
                 bail!("group catalog has no size");
             }
         }
+        Ok(())
+    }
 
+    fn validate_packages(&self, meta: &RepositoryMeta, per_package_url: bool) -> Result<()> {
         let mut names = HashSet::new();
         let mut files = HashSet::new();
         for p in &self.packages {
@@ -216,6 +241,10 @@ impl Index {
                 .map_err(anyhow::Error::msg)?;
             }
         }
+        Ok(())
+    }
+
+    fn validate_recipes(&self, per_package_url: bool) -> Result<()> {
         if let Some(r) = &self.recipes {
             validate_plain_filename(&r.file)?;
             if !r.file.ends_with(RECIPES_SUFFIX) {

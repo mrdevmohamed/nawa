@@ -18,7 +18,7 @@ use crate::install::{
 
 pub(crate) fn rollback(name: &str, root: &Path) -> Result<()> {
     let db = Db::new(root);
-    crate::adapters::db::check_name(name)?;
+    crate::adapters::db::validate_name(name)?;
     let previous = match resolve_previous(root, name)? {
         Some(previous) => previous,
         None => bail!("no undo record for `{name}` — nothing to roll back"),
@@ -308,10 +308,10 @@ pub(crate) fn verify_retained_detached_proof(root: &Path, digest: &str) -> Resul
         .context("the retained detached signature no longer verifies")
 }
 
-/// Test-only convenience wrapper over [`remove_with`].
+/// Test-only convenience wrapper over [`remove_package_with`].
 #[cfg(test)]
-pub(crate) fn remove(name: &str, root: &Path) -> Result<()> {
-    remove_with(name, root, false)
+pub(crate) fn remove_package(name: &str, root: &Path) -> Result<()> {
+    remove_package_with(name, root, false)
 }
 
 /// Remove a package. Without `force`, refuse when another installed package
@@ -323,13 +323,13 @@ pub(crate) fn remove(name: &str, root: &Path) -> Result<()> {
 /// A failure to move any file aborts the removal instead of silently
 /// leaving a half-removed package behind.
 #[cfg(test)] // only the unit tests remove without a file journal
-pub(crate) fn remove_with(name: &str, root: &Path, force: bool) -> Result<()> {
-    remove_with_linked(name, root, force, None)
+pub(crate) fn remove_package_with(name: &str, root: &Path, force: bool) -> Result<()> {
+    remove_package_with_linked(name, root, force, None)
 }
 
-/// [`remove_with`] with the logical transaction/step that owns the physical
+/// [`remove_package_with`] with the logical transaction/step that owns the physical
 /// removal journal.
-pub(crate) fn remove_with_linked(
+pub(crate) fn remove_package_with_linked(
     name: &str,
     root: &Path,
     force: bool,
@@ -427,7 +427,7 @@ pub(crate) fn remove_with_linked(
         tx.rollback();
         return Err(e);
     }
-    if let Err(e) = db.remove(name) {
+    if let Err(e) = db.remove_record(name) {
         // files and db must agree: put everything back
         tx.rollback();
         return Err(e);

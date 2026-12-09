@@ -6,7 +6,7 @@ use std::fs::{File, OpenOptions};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
-use super::http::{check_offline, download, offline};
+use super::http::{download, offline, validate_offline};
 use crate::adapters::checksum::verify_sha256;
 
 pub(crate) fn digest_cache_dir(src_cache: &Path) -> PathBuf {
@@ -106,7 +106,7 @@ pub(crate) fn download_content_addressed(
     }
     // offline with a cold cache: one clean error here beats one per mirror
     // candidate (mirrors [download_cached_with_mirrors] for message shape)
-    check_offline(url, offline())?;
+    validate_offline(url, offline())?;
     let dir = dest
         .parent()
         .context("content-addressed cache entry needs a parent directory")?;
@@ -332,7 +332,7 @@ pub(crate) fn download_cached_with_mirrors(
     // offline with a cold cache: one clean error here beats one per
     // mirror candidate (the download/download_opt guards would fire for
     // each candidate and the last error would name a fallback mirror)
-    check_offline(url, offline())?;
+    validate_offline(url, offline())?;
     let tmp = unique_part_path(dest);
     try_candidates(url, mirrors, &tmp, |tmp| match expect_sha256 {
         Some(e) => verify_sha256(tmp, e),

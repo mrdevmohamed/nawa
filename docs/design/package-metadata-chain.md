@@ -219,7 +219,7 @@ Rules:
    lists must be equal, per field. A mismatch means repository tooling is
    broken or the metadata was tampered with; Nawa refuses the operation with
    an error naming the field and both lists — it never silently prefers one
-   side. The reference model's `check_chain` implements this.
+   side. The reference model's `validate_chain` implements this.
 4. **Legacy rule.** A legacy index (v1–v3) duplicates no fields, so there is
    nothing to compare; the archive's own `.PKGINFO` is still authenticated
    by its verified digest. That is enough to *read* metadata, but it is not
@@ -333,9 +333,9 @@ plus `domain/system/capability.rs`) and its `#![allow(dead_code)]` is gone:
    unknown-schema message now names 2, 3 and 4.
 5. **Fetch/install** (`install/mod.rs`, `apply_transaction.rs`):
    `IndexProof` carries the signed entry's normalized metadata and
-   `check_chain` compares it with the `.PKGINFO` of the *verified snapshot*
+   `validate_chain` compares it with the `.PKGINFO` of the *verified snapshot*
    after the digest check, before any payload is touched.
-6. **Solver** (`plan.rs`, `plan_install.rs`, `upgrade/source.rs`): source
+6. **Solver** (`plan.rs`, `plan_execution.rs`, `upgrade/source.rs`): source
    candidates carry normalized `provides`; `OpenRepo::metadata_for` builds
    `PkgMetadata` from authenticated index fields (legacy → unknown); and
    `provider_note` explains which planned package provides the profile's

@@ -92,13 +92,7 @@ pub(crate) fn build(rec: &Recipe, opts: &BuildOpts) -> Result<BuildResult> {
     // §14C: %{srcroot}/NAWA_SRCROOT only exist for new-schema recipes; a
     // legacy recipe using them would silently misbehave. Fails before any
     // download or closure work.
-    rec.check_schema_placeholders()?;
-
-    // The closure build root is needed for the cache identity and again when
-    // the build root is assembled. Keep the graph parsed for the cache lookup
-    // so a cache miss does not read every `recipe.toml` twice; without the
-    // cache the assembly step loads it as before.
-    let mut closure_known: Option<std::collections::BTreeMap<String, Recipe>> = None;
+    rec.validate_schema_placeholders()?;
 
     // In live/env modes the toolchain comes from the host root, not a pinned
     // closure archive. Capture the exact fetch PATH versions before cache lookup.
@@ -108,58 +102,20 @@ pub(crate) fn build(rec: &Recipe, opts: &BuildOpts) -> Result<BuildResult> {
     // toolchain the build sections will actually invoke.
     let host_toolchain_identity = cache::host_toolchain_identity(opts.isolation);
 
-    // ---- build_id cache hit (opt-in, --use-cache) ------------------------
-    // Everything the build id covers is known before any heavy work: the
-    // recipe bytes, the pinned source sha256, the closure archive *names*
-    // (versions) and the profile flags. A matching sidecar means the
-    // archive in `out/` was produced from exactly these inputs.
-    if opts.use_cache && opts.isolation >= Isolation::Env {
-        let closure_paths: Vec<PathBuf> = if opts.isolation == Isolation::Closure {
-            let known = crate::recipe::load_all(&opts.recipes_root)?;
-            let paths = crate::build::closure::buildroot(rec, &known, opts.check != CheckMode::Off)
-                .context("compute build root")?
-                .iter()
-                .filter_map(|n| {
-                    known
-                        .get(n)
-                        .map(|r| crate::build::closure::archive_for(r, &opts.outdir))
-                })
-                .collect();
-            closure_known = Some(known);
-            paths
-        } else {
-            Vec::new()
-        };
-        if let Some(hit) = try_cache_hit(
-            rec,
-            opts,
-            &closure_paths,
-            &toolchain_identity,
-            &host_toolchain_identity,
-        )? {
-            return Ok(hit);
-        }
+    let (cached, closure_known) =
+        lookup_build_cache(rec, opts, &toolchain_identity, &host_toolchain_identity)?;
+    if let Some(hit) = cached {
+        return Ok(hit);
     }
 
-    // make scratch paths absolute — build scripts run with current_dir=srcdir,
-    // so relative paths would resolve to the wrong location
-    std::fs::create_dir_all(&opts.builddir)?;
-    let builddir = std::fs::canonicalize(&opts.builddir)?;
-    std::fs::create_dir_all(&opts.outdir)?;
-    let outdir = std::fs::canonicalize(&opts.outdir)?;
-
+    let WorkDirs {
+        builddir,
+        outdir,
+        work,
+        src,
+        pkg,
+    } = prepare_work_dirs(rec, opts)?;
     let name = &rec.package.name;
-    // fail before a possibly hours-long compile, not after
-    if rec.build.install.trim().is_empty() {
-        bail!("recipe {} must define build.install", name);
-    }
-    let work = builddir.join(rec.id());
-    let src = work.join("src");
-    let pkg = work.join("pkg");
-
-    wipe_work(&work)?;
-    std::fs::create_dir_all(&src)?;
-    std::fs::create_dir_all(&pkg)?;
 
     // ---- source staging -------------------------------------------------
     let StagedSource {
@@ -169,27 +125,21 @@ pub(crate) fn build(rec: &Recipe, opts: &BuildOpts) -> Result<BuildResult> {
     } = stage::stage_source(rec, opts, &builddir, &work, &src, &pkg)?;
 
     // ---- isolation prep (docs/design/build-isolation.md) -----------------
-    // §6: new-schema recipes carry the epoch from the sources engine (the
-    // newest regular-file mtime from the archives, checked before plain
-    // files are stamped); legacy recipes keep the full-tree walk
-    let sde = match &staged {
-        Some(s) => s.source_date_epoch,
-        None => buildenv::source_date_epoch(&srcdir, rec.package.source_date_epoch)?,
-    };
-    let sandboxed = opts.isolation >= Isolation::Sandbox;
-    // the design pins /build as the inside build base (§4.2): it exists in
-    // the stage chroots and a root nawa can create it. An unprivileged host
-    // falls back to a base on the sandbox's private /tmp — recipes always
-    // see it through %{srcdir}/%{pkgdir}, never as a hardcoded path.
-    let sandbox_base = stage::sandbox_base_for(opts, &work)?;
-    let view = stage::build_view(
+    let IsolationPrep {
+        sde,
         sandboxed,
-        &sandbox_base,
-        staged_assets.as_ref().map(|a| a.dir.as_path()),
-        &src,
+        sandbox_base,
+        view,
+    } = prepare_isolation(
+        rec,
+        opts,
+        &staged,
+        &staged_assets,
         &srcdir,
+        &work,
+        &src,
         &pkg,
-    );
+    )?;
 
     // ---- assemble the build root (closure level, §5) ----------------------
     let assembled =
@@ -220,18 +170,7 @@ pub(crate) fn build(rec: &Recipe, opts: &BuildOpts) -> Result<BuildResult> {
     );
 
     // ---- run build sections ---------------------------------------------
-    let ctx = ExpandCtx {
-        jobs: opts.jobs,
-        pkgdir: view.pkg.clone(),
-        srcdir: view.src.clone(),
-        arch: rec.arch(),
-        // §4.3: %{srcroot} exists only for recipes with [[package.sources]]
-        // — an assets-only recipe has a staged workspace but no workspace
-        // root (the sandbox binds it all the same; the NAME is just off)
-        srcroot: (!rec.package.sources.is_empty()).then(|| view.srcroot.clone()),
-        // §5.3: same rule for %{assetsdir}
-        assetsdir: staged_assets.as_ref().map(|_| view.assets.clone()),
-    };
+    let ctx = expand_ctx(rec, opts, &view, &staged_assets);
     let sandbox_cfg = if sandboxed {
         let layers: Vec<String> = assembled
             .as_ref()
@@ -330,6 +269,164 @@ pub(crate) fn build(rec: &Recipe, opts: &BuildOpts) -> Result<BuildResult> {
     );
 
     Ok(BuildResult { archive: out_path })
+}
+
+/// Build-id cache lookup (opt-in, `--use-cache`): everything the build id
+/// covers is known before any heavy work — the recipe bytes, the pinned
+/// source sha256, the closure archive *names* (versions) and the profile
+/// flags. A matching sidecar means the archive in `out/` was produced from
+/// exactly these inputs. Returns the cached result when it hits, plus the
+/// parsed closure graph for the later assembly step so a cache miss does
+/// not read every `recipe.toml` twice.
+/// Result of a build-id cache lookup: the cached build result, if any,
+/// plus the parsed closure graph for the later assembly step.
+type CacheLookup = (
+    Option<BuildResult>,
+    Option<std::collections::BTreeMap<String, Recipe>>,
+);
+
+fn lookup_build_cache(
+    rec: &Recipe,
+    opts: &BuildOpts,
+    toolchain_identity: &[(&'static str, String)],
+    host_toolchain_identity: &[(&'static str, String)],
+) -> Result<CacheLookup> {
+    if !(opts.use_cache && opts.isolation >= Isolation::Env) {
+        return Ok((None, None));
+    }
+    let mut closure_known = None;
+    let closure_paths: Vec<PathBuf> = if opts.isolation == Isolation::Closure {
+        let known = crate::recipe::load_all(&opts.recipes_root)?;
+        let paths = crate::build::closure::buildroot(rec, &known, opts.check != CheckMode::Off)
+            .context("compute build root")?
+            .iter()
+            .filter_map(|n| {
+                known
+                    .get(n)
+                    .map(|r| crate::build::closure::archive_for(r, &opts.outdir))
+            })
+            .collect();
+        closure_known = Some(known);
+        paths
+    } else {
+        Vec::new()
+    };
+    let hit = try_cache_hit(
+        rec,
+        opts,
+        &closure_paths,
+        toolchain_identity,
+        host_toolchain_identity,
+    )?;
+    Ok((hit, closure_known))
+}
+
+/// Scratch and output directories for one build.
+struct WorkDirs {
+    builddir: PathBuf,
+    outdir: PathBuf,
+    work: PathBuf,
+    src: PathBuf,
+    pkg: PathBuf,
+}
+
+/// Make the scratch paths absolute — build scripts run with
+/// current_dir=srcdir, so relative paths would resolve to the wrong
+/// location — and lay out the per-build work tree.
+fn prepare_work_dirs(rec: &Recipe, opts: &BuildOpts) -> Result<WorkDirs> {
+    std::fs::create_dir_all(&opts.builddir)?;
+    let builddir = std::fs::canonicalize(&opts.builddir)?;
+    std::fs::create_dir_all(&opts.outdir)?;
+    let outdir = std::fs::canonicalize(&opts.outdir)?;
+    // fail before a possibly hours-long compile, not after
+    if rec.build.install.trim().is_empty() {
+        bail!("recipe {} must define build.install", rec.package.name);
+    }
+    let work = builddir.join(rec.id());
+    let src = work.join("src");
+    let pkg = work.join("pkg");
+    wipe_work(&work)?;
+    std::fs::create_dir_all(&src)?;
+    std::fs::create_dir_all(&pkg)?;
+    Ok(WorkDirs {
+        builddir,
+        outdir,
+        work,
+        src,
+        pkg,
+    })
+}
+
+/// Isolation inputs for one build: the source-date epoch, whether the
+/// build runs sandboxed, the sandbox base, and the src/pkg view the
+/// sections see.
+struct IsolationPrep {
+    sde: u64,
+    sandboxed: bool,
+    sandbox_base: String,
+    view: stage::BuildView,
+}
+
+#[allow(clippy::too_many_arguments)] // one phase's inputs; they arrive together
+fn prepare_isolation(
+    rec: &Recipe,
+    opts: &BuildOpts,
+    staged: &Option<crate::build::sources::SourcesStaged>,
+    staged_assets: &Option<crate::build::assets::AssetsStaged>,
+    srcdir: &Path,
+    work: &Path,
+    src: &Path,
+    pkg: &Path,
+) -> Result<IsolationPrep> {
+    // §6: new-schema recipes carry the epoch from the sources engine (the
+    // newest regular-file mtime from the archives, checked before plain
+    // files are stamped); legacy recipes keep the full-tree walk
+    let sde = match staged {
+        Some(s) => s.source_date_epoch,
+        None => buildenv::source_date_epoch(srcdir, rec.package.source_date_epoch)?,
+    };
+    let sandboxed = opts.isolation >= Isolation::Sandbox;
+    // the design pins /build as the inside build base (§4.2): it exists in
+    // the stage chroots and a root nawa can create it. An unprivileged host
+    // falls back to a base on the sandbox's private /tmp — recipes always
+    // see it through %{srcdir}/%{pkgdir}, never as a hardcoded path.
+    let sandbox_base = stage::sandbox_base_for(opts, work)?;
+    let view = stage::build_view(
+        sandboxed,
+        &sandbox_base,
+        staged_assets.as_ref().map(|a| a.dir.as_path()),
+        src,
+        srcdir,
+        pkg,
+    );
+    Ok(IsolationPrep {
+        sde,
+        sandboxed,
+        sandbox_base,
+        view,
+    })
+}
+
+/// The `%{...}` expansion context for the build sections: what the
+/// sections see as pkgdir/srcdir/srcroot/assetsdir.
+fn expand_ctx(
+    rec: &Recipe,
+    opts: &BuildOpts,
+    view: &stage::BuildView,
+    staged_assets: &Option<crate::build::assets::AssetsStaged>,
+) -> ExpandCtx {
+    ExpandCtx {
+        jobs: opts.jobs,
+        pkgdir: view.pkg.clone(),
+        srcdir: view.src.clone(),
+        arch: rec.arch(),
+        // §4.3: %{srcroot} exists only for recipes with [[package.sources]]
+        // — an assets-only recipe has a staged workspace but no workspace
+        // root (the sandbox binds it all the same; the NAME is just off)
+        srcroot: (!rec.package.sources.is_empty()).then(|| view.srcroot.clone()),
+        // §5.3: same rule for %{assetsdir}
+        assetsdir: staged_assets.as_ref().map(|_| view.assets.clone()),
+    }
 }
 
 /// Make the staged source tree writable for the build itself under

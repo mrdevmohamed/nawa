@@ -193,7 +193,7 @@ pub(super) fn build_env(
         // §4.3/§5.3: the new names follow the *tables*, not the staging
         // structs — an assets-only recipe stages `staged` (an empty
         // workspace) but must NOT gain NAWA_SRCROOT, exactly as
-        // `check_schema_placeholders` refuses it in raw bytes
+        // `validate_schema_placeholders` refuses it in raw bytes
         let has_sources = !rec.package.sources.is_empty();
         let spec_srcroot = has_sources.then(|| view.srcroot.clone());
         let spec_assetsdir = has_assets.then(|| view.assets.clone());

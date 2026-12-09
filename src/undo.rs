@@ -323,9 +323,12 @@ pub(crate) fn apply_undo(
                 if !dependents.is_empty() && !force {
                     status = false;
                     failure = Some(format!("still required by {}", dependents.join(", ")));
-                } else if let Err(error) =
-                    crate::install::remove_with_linked(&step.package, root, force, file_journal)
-                {
+                } else if let Err(error) = crate::install::remove_package_with_linked(
+                    &step.package,
+                    root,
+                    force,
+                    file_journal,
+                ) {
                     failure = Some(format!("{error:#}"));
                     if before_entry.is_some() && db.entry(&step.package)?.is_none() {
                         status = true;
@@ -710,7 +713,9 @@ mod tests {
         crate::transaction::history::write_record(&root, &original).unwrap();
 
         // Simulate a first undo that removed curl and then failed before zlib.
-        crate::adapters::db::Db::new(&root).remove("curl").unwrap();
+        crate::adapters::db::Db::new(&root)
+            .remove_record("curl")
+            .unwrap();
         crate::transaction::history::write_record(
             &root,
             &crate::transaction::history::TransactionRecord {
@@ -832,7 +837,7 @@ mod tests {
         .unwrap();
         let before = Db::new(&root).entry("demo").unwrap().unwrap();
         assert_eq!(before.reason, "dependency");
-        crate::install::remove_with("demo", &root, false).unwrap();
+        crate::install::remove_package_with("demo", &root, false).unwrap();
 
         let original = crate::transaction::history::TransactionRecord {
             schema: SCHEMA_VERSION,

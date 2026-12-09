@@ -279,7 +279,7 @@ pub(crate) fn split_flat_list(value: &str, field: &'static str) -> Result<Vec<St
 /// The archive's own metadata is still authenticated by the signed digest;
 /// this check only guards the v4 duplication against tooling bugs, so a
 /// mismatch is refused, never silently resolved by preferring one side.
-pub(crate) fn check_chain(index: &PkgMetadata, archive: &PkgMetadata) -> Result<(), String> {
+pub(crate) fn validate_chain(index: &PkgMetadata, archive: &PkgMetadata) -> Result<(), String> {
     match (&index.relations, &archive.relations) {
         (None, Some(_)) => return Err("archive declares package relations but the authenticated index leaves them unknown".into()),
         (Some(_), None) => return Err("index declares package relations but the archive .PKGINFO has no relations declaration".into()),
@@ -534,7 +534,7 @@ provides = ["init-system=runit"]
         assert_eq!(metadata.rundeps, RunDeps::Declared(vec!["lib>=2-1".into()]));
         let mut changed = metadata.clone();
         changed.relations.as_mut().unwrap().conflicts.clear();
-        assert!(check_chain(&metadata, &changed).is_err());
+        assert!(validate_chain(&metadata, &changed).is_err());
         let mut incomplete = info;
         incomplete.remove("replaces");
         assert!(PkgMetadata::from_pkginfo_map(&incomplete).is_err());
@@ -731,20 +731,20 @@ provides = ["init-system=runit"]
     fn chain_check_accepts_equal_metadata_in_any_order() {
         let index = metadata_of(&["a=b", "c=d"], &["glibc"]);
         let archive = metadata_of(&["C=D", "A=B"], &["glibc"]);
-        assert!(check_chain(&index, &archive).is_ok());
+        assert!(validate_chain(&index, &archive).is_ok());
     }
 
     #[test]
     fn chain_check_reports_field_mismatches() {
         let index = metadata_of(&["init-system=runit"], &["glibc"]);
         let archive = metadata_of(&["init-system=systemd"], &["glibc"]);
-        let err = check_chain(&index, &archive).unwrap_err();
+        let err = validate_chain(&index, &archive).unwrap_err();
         assert!(err.contains("provides"), "{err}");
         assert!(err.contains("init-system=runit"), "{err}");
 
         let index = metadata_of(&["a=b"], &["glibc"]);
         let archive = metadata_of(&["a=b"], &["glibc", "mesa"]);
-        let err = check_chain(&index, &archive).unwrap_err();
+        let err = validate_chain(&index, &archive).unwrap_err();
         assert!(err.contains("rundeps"), "{err}");
     }
 
@@ -753,14 +753,14 @@ provides = ["init-system=runit"]
         // A legacy index duplicates nothing: no comparison, and the archive
         // metadata is authenticated by the signed digest itself (§6.3(3)).
         let archive = metadata_of(&["init-system=runit"], &["glibc"]);
-        assert!(check_chain(&PkgMetadata::unknown(), &archive).is_ok());
+        assert!(validate_chain(&PkgMetadata::unknown(), &archive).is_ok());
     }
 
     #[test]
     fn chain_check_rejects_a_v4_index_against_an_archive_without_the_field() {
         // A v4 index promises the field; an archive lacking it is broken.
         let index = metadata_of(&["a=b"], &["glibc"]);
-        let err = check_chain(&index, &PkgMetadata::unknown()).unwrap_err();
+        let err = validate_chain(&index, &PkgMetadata::unknown()).unwrap_err();
         assert!(err.contains("no provides field"), "{err}");
 
         let index = PkgMetadata {
@@ -768,7 +768,7 @@ provides = ["init-system=runit"]
             rundeps: RunDeps::Declared(vec!["glibc".to_string()]),
             relations: None,
         };
-        let err = check_chain(&index, &PkgMetadata::unknown()).unwrap_err();
+        let err = validate_chain(&index, &PkgMetadata::unknown()).unwrap_err();
         assert!(err.contains("no rundeps field"), "{err}");
     }
 }

@@ -34,7 +34,7 @@ fn default_priority() -> u32 {
 }
 
 /// Validate a repository id: conservative identifier charset.
-pub(crate) fn check_repo_id(id: &str) -> Result<()> {
+pub(crate) fn validate_repo_id(id: &str) -> Result<()> {
     if !crate::adapters::db::valid_name(id) {
         bail!("invalid repository id {id:?} (letters, digits, + _ . - only)");
     }
@@ -56,7 +56,7 @@ pub(crate) fn effective(cfg: &Config) -> Result<Vec<RepoConfig>> {
         }
         let mut ids = std::collections::BTreeSet::new();
         for r in &entries {
-            check_repo_id(&r.id)?;
+            validate_repo_id(&r.id)?;
             if !ids.insert(r.id.clone()) {
                 bail!("duplicate repository id {:?}", r.id);
             }

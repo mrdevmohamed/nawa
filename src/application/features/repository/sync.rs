@@ -27,6 +27,64 @@ pub(crate) fn rev_file(root: &Path) -> PathBuf {
 
 pub(crate) fn sync(root: &Path, repo_ref: &RepoRef, dest: &Path, opts: &SyncOpts) -> Result<()> {
     let open = upgrade::open_repo(root, repo_ref, opts.allow_unsigned, opts.force)?;
+    let rec = recipes_entry(&open)?;
+
+    let rev_path = rev_file(root);
+    let current = std::fs::read_to_string(&rev_path)
+        .ok()
+        .map(|s| s.trim().to_string());
+    if current.as_deref() == Some(rec.rev.as_str()) && dest.is_dir() {
+        crate::nawa_info!("recipes already at {} ({})", rec.rev, dest.display());
+        return Ok(());
+    }
+
+    let tarball = fetch_recipe_tarball(root, &open, &rec)?;
+    let snapshot_dir = root.join(".nawa");
+    let snapshot = fetch::snapshot_file(&tarball, Some(&rec.sha256), &snapshot_dir)?;
+    let verified_tarball = snapshot.path();
+
+    let parent = dest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    std::fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
+    let name = dest
+        .file_name()
+        .context("recipes path has no name")?
+        .to_string_lossy()
+        .to_string();
+    let pid = std::process::id();
+    let staging = parent.join(format!(".{name}.sync-{pid}"));
+    let old = parent.join(format!(".{name}.old-{pid}"));
+    crate::adapters::pathutil::remove_dir_quietly(&staging);
+    crate::adapters::pathutil::remove_dir_quietly(&old);
+
+    let count = match install_recipe_tree(verified_tarball, &staging, &old, dest) {
+        Ok(n) => n,
+        Err(e) => {
+            crate::adapters::pathutil::remove_dir_quietly(&staging);
+            return Err(e);
+        }
+    };
+    crate::adapters::pathutil::remove_dir_quietly(&old);
+
+    if let Some(dir) = rev_path.parent() {
+        create_managed_dirs(dir).with_context(|| format!("create {}", dir.display()))?;
+    }
+    let tmp = rev_path.with_extension("rev.part");
+    std::fs::write(&tmp, format!("{}\n", rec.rev))?;
+    std::fs::rename(&tmp, &rev_path)?;
+    crate::nawa_success!(
+        "recipes synced to {} ({count} recipes) -> {}",
+        rec.rev,
+        dest.display()
+    );
+    Ok(())
+}
+
+/// The recipe tree the index publishes, validated: it must exist,
+/// carry a valid rev and filename, and end in the recipes suffix.
+fn recipes_entry(open: &upgrade::OpenRepo) -> Result<repo::RecipesEntry> {
     let rec = match &open.index.recipes {
         Some(r) => r.clone(),
         None => bail!(
@@ -41,16 +99,16 @@ pub(crate) fn sync(root: &Path, repo_ref: &RepoRef, dest: &Path, opts: &SyncOpts
             rec.file
         );
     }
+    Ok(rec)
+}
 
-    let rev_path = rev_file(root);
-    let current = std::fs::read_to_string(&rev_path)
-        .ok()
-        .map(|s| s.trim().to_string());
-    if current.as_deref() == Some(rec.rev.as_str()) && dest.is_dir() {
-        crate::nawa_info!("recipes already at {} ({})", rec.rev, dest.display());
-        return Ok(());
-    }
-
+/// Locate the recipe tarball (local file or downloaded remote) and
+/// check it against the sha256 in the authenticated index.
+fn fetch_recipe_tarball(
+    root: &Path,
+    open: &upgrade::OpenRepo,
+    rec: &repo::RecipesEntry,
+) -> Result<PathBuf> {
     // the tarball: located (local repo) or downloaded (remote), then checked
     // against the sha256 in the authenticated index
     let tarball = match &open.base_url {
@@ -93,73 +151,43 @@ pub(crate) fn sync(root: &Path, repo_ref: &RepoRef, dest: &Path, opts: &SyncOpts
             tarball.display()
         );
     }
-    let snapshot_dir = root.join(".nawa");
-    let snapshot = fetch::snapshot_file(&tarball, Some(&rec.sha256), &snapshot_dir)?;
-    let verified_tarball = snapshot.path();
+    Ok(tarball)
+}
 
-    let parent = dest
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    std::fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
-    let name = dest
-        .file_name()
-        .context("recipes path has no name")?
-        .to_string_lossy()
-        .to_string();
-    let pid = std::process::id();
-    let staging = parent.join(format!(".{name}.sync-{pid}"));
-    let old = parent.join(format!(".{name}.old-{pid}"));
-    crate::adapters::pathutil::remove_dir_quietly(&staging);
-    crate::adapters::pathutil::remove_dir_quietly(&old);
-
-    let result = (|| -> Result<usize> {
-        fetch::extract_source_archive(verified_tarball, &staging)?;
-        // an archive without a single recipe must never replace a working tree
-        let n = crate::adapters::fswalk::entries_sorted_ok(&staging)
-            .into_iter()
-            .filter(|e| e.file_name() == "recipe.toml")
-            .count();
-        if n == 0 {
-            bail!("the downloaded archive contains no recipe.toml — keeping the current tree");
-        }
-        if dest.exists() {
-            std::fs::rename(dest, &old).with_context(|| {
-                format!(
-                    "move aside {} (is it a mount point? is it writable?)",
-                    dest.display()
-                )
-            })?;
-        }
-        if let Err(e) = std::fs::rename(&staging, dest) {
-            if old.exists() {
-                let _ = std::fs::rename(&old, dest); // put the old tree back
-            }
-            return Err(e).with_context(|| format!("install {}", dest.display()));
-        }
-        Ok(n)
-    })();
-    let count = match result {
-        Ok(n) => n,
-        Err(e) => {
-            crate::adapters::pathutil::remove_dir_quietly(&staging);
-            return Err(e);
-        }
-    };
-    crate::adapters::pathutil::remove_dir_quietly(&old);
-
-    if let Some(dir) = rev_path.parent() {
-        create_managed_dirs(dir).with_context(|| format!("create {}", dir.display()))?;
+/// Extract the verified recipe archive into staging and swap it into
+/// place, restoring the old tree on failure. An archive without a
+/// single recipe never replaces a working tree. Returns the recipe
+/// count.
+fn install_recipe_tree(
+    verified_tarball: &Path,
+    staging: &Path,
+    old: &Path,
+    dest: &Path,
+) -> Result<usize> {
+    fetch::extract_source_archive(verified_tarball, staging)?;
+    // an archive without a single recipe must never replace a working tree
+    let n = crate::adapters::fswalk::entries_sorted_ok(staging)
+        .into_iter()
+        .filter(|e| e.file_name() == "recipe.toml")
+        .count();
+    if n == 0 {
+        bail!("the downloaded archive contains no recipe.toml — keeping the current tree");
     }
-    let tmp = rev_path.with_extension("rev.part");
-    std::fs::write(&tmp, format!("{}\n", rec.rev))?;
-    std::fs::rename(&tmp, &rev_path)?;
-    crate::nawa_success!(
-        "recipes synced to {} ({count} recipes) -> {}",
-        rec.rev,
-        dest.display()
-    );
-    Ok(())
+    if dest.exists() {
+        std::fs::rename(dest, old).with_context(|| {
+            format!(
+                "move aside {} (is it a mount point? is it writable?)",
+                dest.display()
+            )
+        })?;
+    }
+    if let Err(e) = std::fs::rename(staging, dest) {
+        if old.exists() {
+            let _ = std::fs::rename(old, dest); // put the old tree back
+        }
+        return Err(e).with_context(|| format!("install {}", dest.display()));
+    }
+    Ok(n)
 }
 
 #[cfg(test)]
