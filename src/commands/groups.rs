@@ -113,9 +113,9 @@ pub(crate) fn cmd_group_install(
         .unwrap_or_else(|| open.dir.display().to_string());
 
     crate::nawa_info!(
-        "installing group {} — {} package(s){}",
+        "installing group {} — {}{}",
         definition.name,
-        packages.len(),
+        crate::presentation::humanize::plural(packages.len(), "package"),
         if with_optional {
             " (including optional)"
         } else {
@@ -198,8 +198,8 @@ pub(crate) fn cmd_group_remove(ctx: &Ctx, id: &str, yes: bool) -> Result<()> {
     if !candidates.is_empty() {
         confirm::confirm(
             &format!(
-                "nawa: remove {} package(s) of group {id}?",
-                candidates.len()
+                "nawa: remove {} of group {id}?",
+                crate::presentation::humanize::plural(candidates.len(), "package")
             ),
             yes,
         )?;
@@ -261,7 +261,10 @@ pub(crate) fn cmd_group_remove(ctx: &Ctx, id: &str, yes: bool) -> Result<()> {
             // interruption happens between the two durable operations.
             op.finish(None)?;
             groups::membership::remove_membership(&ctx.root, id)?;
-            crate::nawa_info!("group {id} removed ({} package(s))", candidates.len());
+            crate::nawa_info!(
+                "group {id} removed ({})",
+                crate::presentation::humanize::plural(candidates.len(), "package")
+            );
             Ok(())
         }
     }

@@ -138,6 +138,9 @@ pub(crate) fn cmd_build(
     )?;
     op.finish(result.as_ref().err())?;
     result?;
+    // the payload's own success line is verbose-only, so this is the
+    // default-mode confirmation for `build --install`
+    crate::nawa_success!("installed {} into {}", name, ctx.root.display());
     Ok(())
 }
 

@@ -147,7 +147,7 @@ pub(crate) fn install_archive_payload(
         },
     );
     if is_upgrade {
-        crate::nawa_info!(
+        crate::nawa_verbose!(
             "upgrading {} {} -> {}-{}-{}",
             name,
             old.as_ref().map(|e| e.version_full()).unwrap_or_default(),
@@ -262,12 +262,14 @@ pub(crate) fn install_archive_payload(
     }
 
     if is_upgrade {
-        crate::nawa_success!(
+        // the caller prints the one-line [n/total] completion; this detail
+        // is verbose-only so a default install stays one line per package
+        crate::nawa_verbose!(
             "upgraded {} (previous version kept for rollback)",
             entry.version_full()
         );
     } else {
-        crate::nawa_success!("installed {} into {}", entry.version_full(), root.display());
+        crate::nawa_verbose!("installed {} into {}", entry.version_full(), root.display());
     }
     Ok(entry)
 }

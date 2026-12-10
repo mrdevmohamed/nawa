@@ -24,7 +24,7 @@ pub(crate) fn render(report: &PackageAssessment) -> Vec<String> {
             change.current.as_deref().unwrap_or("not installed"),
             change.target.version,
             change.archive,
-            change.sha256,
+            crate::presentation::table::short_hash(&change.sha256),
             change.size
         ));
     }
@@ -63,8 +63,8 @@ pub(crate) fn render(report: &PackageAssessment) -> Vec<String> {
             .join(", ");
         let more = if names.len() > EXAMPLES { ", …" } else { "" };
         lines.push(format!(
-            "    unknown: {} unchanged package(s) ({shown}{more}): {detail}",
-            names.len()
+            "    unknown: {} ({shown}{more}): {detail}",
+            crate::presentation::humanize::plural(names.len(), "unchanged package")
         ));
     }
     if report.reboot_recommended {
@@ -102,8 +102,8 @@ mod tests {
         };
         let lines = render(&report);
         assert_eq!(lines.len(), 3, "{lines:#?}");
-        assert!(lines[1].contains("5 unchanged package(s) (acl, attr, bash, …): package relations"));
-        assert!(lines[2].contains("5 unchanged package(s)"));
+        assert!(lines[1].contains("5 unchanged packages (acl, attr, bash, …): package relations"));
+        assert!(lines[2].contains("5 unchanged packages"));
     }
 
     #[test]
@@ -140,8 +140,6 @@ mod tests {
         assert!(text.contains("unknown: systemd-units: candidate runtime dependencies are unknown"));
         assert!(text.contains("review: systemd-units: review service state"));
         assert!(text.contains("incompatible: acl: resulting package set does not satisfy attr"));
-        assert!(
-            text.contains("unknown: 1 unchanged package(s) (acl): package relations are unknown")
-        );
+        assert!(text.contains("unknown: 1 unchanged package (acl): package relations are unknown"));
     }
 }

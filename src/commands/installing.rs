@@ -17,7 +17,7 @@ use crate::application::ports::user_interaction::{PlanView, UserInteraction};
 use crate::application::recovery;
 use crate::cli::PlanFlags;
 use crate::commands::build_one;
-use crate::commands::warn_revdep;
+use crate::commands::revdep_note;
 use crate::domain::package::version;
 use crate::groups;
 use crate::install;
@@ -81,7 +81,14 @@ pub(crate) fn cmd_install_with_why(
             .iter()
             .filter_map(|t| revdep::archive_name(Path::new(t)))
             .collect();
-        warn_revdep(ctx, &changed);
+        // an archive install prints no per-package line (nothing goes
+        // through install_one), so it gets its own summary here; the
+        // revdep note rides on the summary instead of ending on a warning
+        let note = revdep_note(ctx, &changed).unwrap_or_default();
+        crate::nawa_success!(
+            "done — {} installed{note}",
+            crate::presentation::humanize::plural(changed.len(), "package")
+        );
         return Ok(());
     }
     if archives > 0 {
@@ -228,12 +235,14 @@ pub(crate) fn cmd_install_with_why(
         }
         match outcome {
             Applied::Done { changed, seconds } => {
+                // the summary carries the revdep note instead of ending
+                // on a warning
+                let note = revdep_note(ctx, &changed).unwrap_or_default();
                 crate::nawa_success!(
-                    "done — {} package(s) installed in {}",
-                    changed.len(),
+                    "done — {} installed in {}{note}",
+                    crate::presentation::humanize::plural(changed.len(), "package"),
                     format_duration(seconds)
                 );
-                warn_revdep(ctx, &changed);
             }
             Applied::NothingToDo => {}
         }
@@ -307,7 +316,12 @@ fn render_plan(view: &PlanView) {
         .max("Installed".len());
     let wh = rows
         .iter()
-        .map(|r| r.sha256.as_ref().map_or(1, String::len))
+        .map(|r| {
+            r.sha256
+                .as_ref()
+                .map(|s| crate::presentation::table::short_hash(s).len())
+                .unwrap_or(1)
+        })
         .max()
         .unwrap_or(1)
         .max("SHA-256".len());
@@ -330,7 +344,10 @@ fn render_plan(view: &PlanView) {
             pal.name(&format!("{:<wn$}", r.name)),
             pal.ver(&format!("{:<wv$}", r.ver)),
             pal.dim(&format!("{:<6}", r.tag)),
-            r.sha256.as_deref().unwrap_or("-"),
+            r.sha256
+                .as_deref()
+                .map(crate::presentation::table::short_hash)
+                .unwrap_or("-"),
             pal.dim(&r.note),
         );
     }
@@ -345,7 +362,8 @@ fn render_plan(view: &PlanView) {
     );
     if unknown > 0 {
         line.push_str(&format!(
-            " (not counting {unknown} package(s) of unknown size)"
+            " (not counting {} of unknown size)",
+            crate::presentation::humanize::plural(unknown, "package")
         ));
     }
     println!("{line}");
@@ -379,8 +397,8 @@ pub(crate) fn cmd_outdated(ctx: &Ctx) -> Result<()> {
         );
     }
     crate::nawa_info!(
-        "{} package(s) can be updated — run `nawa update`",
-        list.len()
+        "{} can be updated — run `nawa update`",
+        crate::presentation::humanize::plural(list.len(), "package")
     );
     Ok(())
 }
@@ -508,20 +526,22 @@ pub(crate) fn cmd_update(
     };
     let ui = interaction(flags.yes);
     let result = apply_transaction(ctx, &plan, &extras, &sourcing, &mut op, &request, &ui);
+    let changed: Vec<String> = plan
+        .items
+        .iter()
+        .map(|it| it.rec.package.name.clone())
+        .chain(extras.iter().map(|entry| entry.name.clone()))
+        .collect();
     let outcome = match result {
         Ok(applied) => applied,
         Err(err) => {
             let _lock = lock::acquire(&ctx.root, lock::Mode::Exclusive)?;
             op.finish(Some(&err))?;
             // also after a partial run: whatever was installed is worth
-            // checking
-            let changed: Vec<String> = plan
-                .items
-                .iter()
-                .map(|it| it.rec.package.name.clone())
-                .chain(extras.iter().map(|entry| entry.name.clone()))
-                .collect();
-            warn_revdep(ctx, &changed);
+            // checking — the note prints as a warning on the failure path
+            if let Some(note) = revdep_note(ctx, &changed) {
+                crate::nawa_warn!("{}", note.trim_start_matches(" — "));
+            }
             return Err(err);
         }
     };
@@ -530,20 +550,13 @@ pub(crate) fn cmd_update(
         op.finish(None)?;
     }
     if let Applied::Done { seconds, .. } = outcome {
+        let note = revdep_note(ctx, &changed).unwrap_or_default();
         crate::nawa_success!(
-            "done — {} package(s) installed in {}",
-            plan.items.len() + extras.len(),
+            "done — {} installed in {}{note}",
+            crate::presentation::humanize::plural(plan.items.len() + extras.len(), "package"),
             format_duration(seconds)
         );
     }
-    // also after a partial run: whatever was installed is worth checking
-    let changed: Vec<String> = plan
-        .items
-        .iter()
-        .map(|it| it.rec.package.name.clone())
-        .chain(extras.iter().map(|entry| entry.name.clone()))
-        .collect();
-    warn_revdep(ctx, &changed);
     Ok(())
 }
 
@@ -574,7 +587,10 @@ pub(crate) fn cmd_autoremove(ctx: &Ctx, dry_run: bool, yes: bool, build_deps: bo
     }
     let order = plan::removal_order(&orphans, &installed);
     let pal = Palette::auto(Stream::Stdout);
-    crate::nawa_info!("{} unneeded dependency package(s):", order.len());
+    crate::nawa_info!(
+        "{}:",
+        crate::presentation::humanize::plural(order.len(), "unneeded dependency package")
+    );
     for n in &order {
         println!("  {}", pal.name(n));
     }
@@ -582,7 +598,13 @@ pub(crate) fn cmd_autoremove(ctx: &Ctx, dry_run: bool, yes: bool, build_deps: bo
         crate::nawa_info!("dry run — nothing was removed");
         return Ok(());
     }
-    confirm::confirm(&format!("nawa: remove {} package(s)?", order.len()), yes)?;
+    confirm::confirm(
+        &format!(
+            "nawa: remove {}?",
+            crate::presentation::humanize::plural(order.len(), "package")
+        ),
+        yes,
+    )?;
     // the command holds the exclusive db lock for its whole duration
     // (see cli::lock_mode), so no per-step locking happens here
     let mut op = transaction::begin_operation(
@@ -622,7 +644,10 @@ pub(crate) fn cmd_autoremove(ctx: &Ctx, dry_run: bool, yes: bool, build_deps: bo
         }
     }
     op.finish(None)?;
-    crate::nawa_success!("done — {} package(s) removed", order.len());
+    crate::nawa_success!(
+        "done — {} removed",
+        crate::presentation::humanize::plural(order.len(), "package")
+    );
     Ok(())
 }
 
@@ -799,7 +824,9 @@ pub(crate) fn cmd_remove(ctx: &Ctx, name: &str, force: bool, yes: bool) -> Resul
     )?;
     op.finish(result.as_ref().err())?;
     result?;
-    // the removed package is gone: this checks what depended on it
-    warn_revdep(ctx, &[name.to_string()]);
+    // the removed package is gone: this checks what depended on it; the
+    // note rides on the summary instead of ending on a warning
+    let note = revdep_note(ctx, &[name.to_string()]).unwrap_or_default();
+    crate::nawa_success!("removed {name}{note}");
     Ok(())
 }

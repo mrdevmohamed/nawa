@@ -143,10 +143,10 @@ pub(crate) fn cmd_makecache(
         let repo_ref = RepoRef::parse(&r.url)?;
         match crate::upgrade::open_repo(root, &repo_ref, allow_unsigned, force) {
             Ok(open) => crate::nawa_info!(
-                "{} ({}): cache verified — {} package(s), schema v{}",
+                "{} ({}): cache verified — {}, schema v{}",
                 r.id,
                 r.url,
-                open.index.packages.len(),
+                crate::presentation::humanize::plural(open.index.packages.len(), "package"),
                 open.index
                     .repository
                     .as_ref()
