@@ -165,7 +165,7 @@ pub(crate) fn prepare_build(
         .unwrap_or_else(default_jobs);
     if !env.is_empty() {
         let flags: Vec<String> = env.iter().map(|(k, v)| format!("{k}={v}")).collect();
-        crate::nawa_info!("profile {arch}: {}", flags.join(" "));
+        crate::nawa_verbose!("profile {arch}: {}", flags.join(" "));
     }
 
     // isolation precedence: --isolation > profile [build] isolation > none

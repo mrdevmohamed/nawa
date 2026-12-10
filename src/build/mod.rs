@@ -213,7 +213,7 @@ pub(crate) fn build(rec: &Recipe, opts: &BuildOpts) -> Result<BuildResult> {
         slim::Report::default()
     };
     if let Some(line) = slim_report.summary() {
-        println!("{line}");
+        crate::nawa_info!("slim: {line}");
     }
     // a sub-package archive left by an earlier build of this very version
     // must not outlive the rules that produced it
@@ -484,8 +484,8 @@ pub(crate) fn sandbox_inside_base(_work: &Path) -> String {
     if Path::new("/build").is_dir() || std::fs::create_dir("/build").is_ok() {
         return "/build".to_string();
     }
-    eprintln!(
-        "nawa: sandbox: note: /build is not creatable on this host — \
+    crate::nawa_note_stderr!(
+        "sandbox: /build is not creatable on this host — \
          staging under the sandbox's private /tmp instead"
     );
     "/tmp/.nawa-sandbox".to_string()
@@ -522,19 +522,23 @@ pub(crate) fn rebuild_check(rec: &Recipe, opts: &BuildOpts) -> Result<()> {
         crate::nawa_info!("rebuild-check: OK — {a_hash} ({})", a_path.display());
         return Ok(());
     }
-    crate::nawa_info_stderr!("rebuild-check: MISMATCH");
-    eprintln!("  run A: {a_hash} {}", a_path.display());
-    eprintln!("  run B: {b_hash} {}", b_path.display());
+    let mut detail = format!(
+        "rebuild-check: MISMATCH\n  run A: {a_hash} {}\n  run B: {b_hash} {}",
+        a_path.display(),
+        b_path.display()
+    );
     let diffs = diff_archives(a_path, b_path)?;
     if diffs.is_empty() {
-        eprintln!("  (archives differ byte-wise but member hashes match — compression or ordering is not deterministic)");
+        detail.push_str("\n  (archives differ byte-wise but member hashes match — compression or ordering is not deterministic)");
     } else {
-        eprintln!("  differing members:");
+        detail.push_str("\n  differing members:");
         for d in diffs {
-            eprintln!("    {d}");
+            detail.push_str(&format!("\n    {d}"));
         }
     }
-    bail!("rebuild-check failed for {}", rec.id());
+    // The detail rides in the error itself so it survives --quiet (the
+    // top-level renderer prints it) instead of a separate stderr dump.
+    bail!("rebuild-check failed for {}\n{detail}", rec.id());
 }
 
 mod buildroot;

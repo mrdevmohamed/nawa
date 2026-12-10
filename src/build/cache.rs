@@ -221,10 +221,7 @@ pub(crate) fn try_cache_hit(
     }
     // A cache hit must still be a readable package archive.
     archive::load_pkginfo_map(&out_path)?;
-    crate::nawa_info!(
-        "build cache hit: {} (cache id {cache_id}) — nothing to do",
-        out_path.display()
-    );
+    crate::nawa_info!("build cache hit: {} — nothing to do", out_path.display());
     Ok(Some(BuildResult { archive: out_path }))
 }
 

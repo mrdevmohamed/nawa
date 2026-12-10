@@ -73,26 +73,29 @@ impl Report {
         let mut parts: Vec<String> = Vec::new();
         if self.stripped > 0 {
             parts.push(format!(
-                "stripped {} file(s), -{}",
-                self.stripped,
+                "stripped {}, -{}",
+                crate::presentation::humanize::plural(self.stripped, "file"),
                 format_size(self.saved)
             ));
         }
         if self.removed > 0 {
-            parts.push(format!("removed {} junk file(s)", self.removed));
+            parts.push(format!(
+                "removed {}",
+                crate::presentation::humanize::plural(self.removed, "junk file")
+            ));
         }
         for sp in &self.subpackages {
             parts.push(format!(
-                "split -{} ({} files, {})",
+                "split -{} ({}, {})",
                 sp.suffix,
-                sp.files,
+                crate::presentation::humanize::plural(sp.files, "file"),
                 format_size(sp.size)
             ));
         }
         if parts.is_empty() {
             None
         } else {
-            Some(format!("nawa: slim: {}", parts.join(", ")))
+            Some(parts.join(", "))
         }
     }
 }

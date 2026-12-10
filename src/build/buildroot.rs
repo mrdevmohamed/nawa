@@ -37,12 +37,23 @@ pub(super) fn assemble_build_root(
         let with_check = opts.check != CheckMode::Off;
         let members = crate::build::closure::buildroot(rec, known, with_check)
             .context("compute build root")?;
+        // A big closure would dump hundreds of names on one line; show the
+        // first few and the count.
+        let member_list = if members.len() <= 12 {
+            members.join(" ")
+        } else {
+            format!(
+                "{} … and {} more",
+                members[..12].join(" "),
+                members.len() - 12
+            )
+        };
         crate::nawa_info!(
-            "closure: {} package(s) in the build root ({}{}): {}",
-            members.len(),
+            "closure: {} in the build root ({}{}): {}",
+            crate::presentation::humanize::plural(members.len(), "package"),
             crate::build::closure::BASE_DEVEL,
             if with_check { " + check deps" } else { "" },
-            members.join(" ")
+            member_list
         );
         let root_dir = work.join("buildroot");
         crate::adapters::pathutil::remove_dir_quietly(&root_dir);
@@ -64,9 +75,8 @@ pub(super) fn assemble_build_root(
             match crate::sandbox::first_untraversable_ancestor(&dir) {
                 None => Some(dir),
                 Some(blocker) => {
-                    eprintln!(
-                        "nawa: closure: note: the layer cache {} is not \
-                         reachable from inside the sandbox, because {} is \
+                    crate::nawa_note_stderr!(
+                        "closure: the layer cache {} is not reachable from inside the sandbox, because {} is \
                          not traversable by the sandbox's mapped identity \
                          (§4.3 maps only the caller's own id — a home \
                          directory with mode 700 blocks `sudo` runs). \
@@ -88,8 +98,8 @@ pub(super) fn assemble_build_root(
             && {
                 let ok = overlay_probe_ok();
                 if !ok {
-                    eprintln!(
-                        "nawa: closure: note: this kernel does not allow \
+                    crate::nawa_note_stderr!(
+                        "closure: this kernel does not allow \
                          overlayfs in a user namespace (needs ≥ 5.11) — \
                          using extract-per-build assembly"
                     );
@@ -109,7 +119,7 @@ pub(super) fn assemble_build_root(
                 &cache,
                 &opts.root,
                 opts.allow_unsigned,
-                |pkg| crate::nawa_info!("closure: extracted {pkg} (new layer)"),
+                |pkg| crate::nawa_verbose!("closure: extracted {pkg} (new layer)"),
             )?
         } else {
             crate::nawa_info!("closure: assembling the build root (extract-per-build)");
