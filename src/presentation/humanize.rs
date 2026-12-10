@@ -43,6 +43,16 @@ pub(crate) fn format_datetime(secs: u64) -> String {
     )
 }
 
+/// "1 package" / "3 packages" — user-facing counts never say `package(s)`.
+/// Only regular plurals (append `s`); use the full form for irregular ones.
+pub(crate) fn plural(n: usize, singular: &str) -> String {
+    if n == 1 {
+        format!("{n} {singular}")
+    } else {
+        format!("{n} {singular}s")
+    }
+}
+
 // ---- shell completions (hand-written; no extra crates) ---------------------
 // Package names complete dynamically via `nawa __complete_pkgs`.
 
@@ -65,5 +75,12 @@ mod tests {
         assert_eq!(format_duration(59), "59s");
         assert_eq!(format_duration(185), "3m05s");
         assert_eq!(format_duration(3720), "1h02m");
+    }
+
+    #[test]
+    fn plural_counts() {
+        assert_eq!(plural(0, "package"), "0 packages");
+        assert_eq!(plural(1, "package"), "1 package");
+        assert_eq!(plural(3, "package"), "3 packages");
     }
 }

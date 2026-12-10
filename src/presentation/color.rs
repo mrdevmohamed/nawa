@@ -110,8 +110,9 @@ pub(crate) fn colors_enabled(is_tty: bool) -> bool {
     {
         "always" | "yes" | "1" => true,
         "never" | "no" | "0" => false,
-        // "auto", empty, or anything unrecognized: the default policy
-        _ => is_tty,
+        // "auto", empty, or anything unrecognized: the default policy —
+        // a dumb terminal gets no colors unless explicitly forced above
+        _ => std::env::var_os("TERM").is_some_and(|v| v != "dumb") && is_tty,
     }
 }
 
@@ -168,6 +169,19 @@ mod tests {
         assert!(colors_enabled(true));
         assert!(!colors_enabled(false));
         set_env("NAWA_COLOR", None);
+    }
+
+    #[test]
+    fn dumb_terminal_gets_no_colors_unless_forced() {
+        let _g = color_guard();
+        set_env("NO_COLOR", None);
+        set_env("NAWA_COLOR", None);
+        set_env("TERM", Some("dumb"));
+        assert!(!colors_enabled(true));
+        set_env("NAWA_COLOR", Some("always"));
+        assert!(colors_enabled(true), "an explicit always still wins");
+        set_env("NAWA_COLOR", None);
+        set_env("TERM", None);
     }
 
     #[test]

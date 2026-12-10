@@ -8,6 +8,59 @@ use anstream::{AutoStream, ColorChoice};
 use anstyle::{AnsiColor, Style};
 use std::fmt;
 use std::io::{self, Write};
+use std::sync::atomic::{AtomicU8, Ordering};
+
+/// How much output the process prints: `--quiet` (errors and summaries
+/// only), the default, or `--verbose` (timings, cache decisions, full
+/// paths/hashes, subprocess output).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Verbosity {
+    Quiet,
+    Normal,
+    Verbose,
+}
+
+/// Process-wide verbosity, set once from `main` (or left at Normal by
+/// tests and library-style entry points). The output macros are global
+/// functions without access to a `Ctx`, so — like the `NO_COLOR` /
+/// `NAWA_COLOR` policy in `color.rs` — verbosity lives here, not in a
+/// context object.
+static VERBOSITY: AtomicU8 = AtomicU8::new(1);
+
+/// Set the process-wide verbosity (call once at startup).
+pub(crate) fn set_verbosity(v: Verbosity) {
+    VERBOSITY.store(v as u8, Ordering::SeqCst);
+}
+
+/// The current verbosity.
+pub(crate) fn verbosity() -> Verbosity {
+    match VERBOSITY.load(Ordering::SeqCst) {
+        0 => Verbosity::Quiet,
+        2 => Verbosity::Verbose,
+        _ => Verbosity::Normal,
+    }
+}
+
+/// True when `--verbose` (or its `NAWA_VERBOSE` alias) was requested.
+pub(crate) fn is_verbose() -> bool {
+    verbosity() == Verbosity::Verbose
+}
+
+/// True when `--quiet` was requested.
+pub(crate) fn is_quiet() -> bool {
+    verbosity() == Verbosity::Quiet
+}
+
+/// Whether a message of `level` is shown at `verbosity`: quiet keeps
+/// errors, warnings and success summaries, and drops plain informational
+/// and note lines. Pure function so the policy is unit-testable without
+/// mutating the process-wide setting.
+fn visible(level: Level, verbosity: Verbosity) -> bool {
+    match verbosity {
+        Verbosity::Quiet => matches!(level, Level::Success | Level::Warning | Level::Error),
+        _ => true,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Level {
@@ -19,7 +72,7 @@ pub(crate) enum Level {
 }
 
 impl Level {
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Info => "",
             Self::Success => "ok:",
@@ -29,7 +82,7 @@ impl Level {
         }
     }
 
-    fn style(self) -> Style {
+    pub(crate) fn style(self) -> Style {
         match self {
             Self::Info => Style::new(),
             Self::Success => Style::new().fg_color(Some(AnsiColor::Green.into())).bold(),
@@ -79,6 +132,9 @@ pub(crate) fn emit_stderr(level: Level, args: fmt::Arguments<'_>) {
 }
 
 fn emit_to(level: Level, args: fmt::Arguments<'_>, stderr: bool) {
+    if !visible(level, verbosity()) {
+        return;
+    }
     if stderr {
         let raw = io::stderr();
         let choice = color_choice(&raw);
@@ -98,6 +154,28 @@ pub(crate) fn write_stderr(text: &str) {
     let choice = color_choice(&raw);
     let mut stream = AutoStream::new(raw, choice);
     let _ = stream.write_all(text.as_bytes());
+}
+
+/// Render an error with its full cause chain (and hint) to stderr, in the
+/// same multi-line shape as the top-level exit path. Use for mid-command
+/// failures instead of collapsing the chain with `{e:#}`.
+pub(crate) fn emit_error_chain(e: &anyhow::Error) {
+    let p = crate::presentation::color::Palette::auto(crate::presentation::color::Stream::Stderr);
+    let rendered =
+        crate::presentation::diag::render_error(e, &p, &crate::presentation::diag::Env::current());
+    write_stderr(&rendered);
+}
+
+/// Same shape as [`emit_error_chain`], but as a warning (the command
+/// continues after it).
+pub(crate) fn emit_warning_chain(e: &anyhow::Error) {
+    let p = crate::presentation::color::Palette::auto(crate::presentation::color::Stream::Stderr);
+    let rendered = crate::presentation::diag::render_warning(
+        e,
+        &p,
+        &crate::presentation::diag::Env::current(),
+    );
+    write_stderr(&rendered);
 }
 
 #[macro_export]
@@ -149,6 +227,35 @@ macro_rules! nawa_error {
     };
 }
 
+/// Informational output shown only at `--verbose` (timings, cache
+/// decisions, full paths/hashes, subprocess output). Dropped in quiet
+/// mode like any other `Info` line.
+#[macro_export]
+macro_rules! nawa_verbose {
+    ($($arg:tt)*) => {
+        if $crate::presentation::output::is_verbose() {
+            $crate::presentation::output::emit($crate::presentation::output::Level::Info, format_args!($($arg)*))
+        }
+    };
+}
+
+/// A mid-command failure rendered with its full cause chain (and hint),
+/// in the same multi-line shape as the top-level exit path.
+#[macro_export]
+macro_rules! nawa_error_chain {
+    ($err:expr) => {
+        $crate::presentation::output::emit_error_chain(&$err)
+    };
+}
+
+/// A mid-command warning rendered with its full cause chain (and hint).
+#[macro_export]
+macro_rules! nawa_warn_chain {
+    ($err:expr) => {
+        $crate::presentation::output::emit_warning_chain(&$err)
+    };
+}
+
 // `Notice::emit` lives in `commands` (presentation): keeping it here would
 // create presentation -> application -> presentation through the application
 // use cases that import this module, and the layering gate forbids cycles.
@@ -182,5 +289,31 @@ mod tests {
         assert!(!Level::Success.style().is_plain());
         assert!(!Level::Warning.style().is_plain());
         assert!(!Level::Error.style().is_plain());
+    }
+
+    #[test]
+    fn quiet_keeps_summaries_and_drops_chatter() {
+        for level in [Level::Success, Level::Warning, Level::Error] {
+            assert!(
+                visible(level, Verbosity::Quiet),
+                "{level:?} shown when quiet"
+            );
+        }
+        for level in [Level::Info, Level::Note] {
+            assert!(
+                !visible(level, Verbosity::Quiet),
+                "{level:?} hidden when quiet"
+            );
+        }
+        for level in [
+            Level::Info,
+            Level::Success,
+            Level::Note,
+            Level::Warning,
+            Level::Error,
+        ] {
+            assert!(visible(level, Verbosity::Normal));
+            assert!(visible(level, Verbosity::Verbose));
+        }
     }
 }

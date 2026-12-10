@@ -28,7 +28,7 @@ pub(crate) fn exit_on_error(result: Result<()>) {
         if e.downcast_ref::<crate::adapters::interrupt::Interrupted>()
             .is_some()
         {
-            crate::nawa_note_stderr!("interrupted - system state is consistent");
+            crate::nawa_note_stderr!("interrupted — system state is consistent");
             std::process::exit(130);
         }
         print_error(e);
