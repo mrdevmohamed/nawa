@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 use crate::adapters::config::Config;
+use crate::cli::CleanCategory;
 use crate::fetch::RepoRef;
 
 /// One configured repository (roadmap §8.2).
@@ -156,7 +157,7 @@ pub(crate) fn cmd_makecache(
             ),
             Err(e) => {
                 failures += 1;
-                crate::nawa_error!("{} ({}): {e:#}", r.id, r.url);
+                crate::nawa_error_chain!(e.context(format!("{} ({})", r.id, r.url)));
             }
         }
     }
@@ -242,32 +243,25 @@ pub(crate) fn cmd_repoquery(
 /// shared with other tools/users) and unrelated entries are left alone. A
 /// `.lock` held by a live fetch keeps its file; read-only cache entries get
 /// owner-write restored before removal.
-pub(crate) fn cmd_clean(ctx: &crate::Ctx, category: &str, dry_run: bool) -> Result<()> {
-    let cat = category.to_ascii_lowercase();
-    if !matches!(
-        cat.as_str(),
-        "metadata" | "packages" | "sources" | "layers" | "all"
-    ) {
-        bail!("unknown clean category {cat:?} (metadata | packages | sources | layers | all)");
-    }
+pub(crate) fn cmd_clean(ctx: &crate::Ctx, category: CleanCategory, dry_run: bool) -> Result<()> {
     let mut removed: u64 = 0;
     let mut retained: u64 = 0;
 
-    if cat == "metadata" || cat == "all" {
+    if category == CleanCategory::Metadata || category == CleanCategory::All {
         let dir = ctx.root.join("var/cache/nawa/remote");
         removed += clean_dir(&dir, dry_run);
     }
-    if cat == "sources" || cat == "all" {
+    if category == CleanCategory::Sources || category == CleanCategory::All {
         let srccache = crate::adapters::config::srccache_dir(&ctx.builddir, None);
         let (freed, kept) = clean_sources(&srccache, dry_run)?;
         removed += freed;
         retained += kept;
     }
-    if cat == "layers" || cat == "all" {
+    if category == CleanCategory::Layers || category == CleanCategory::All {
         let dir = ctx.root.join("var/cache/nawa/layers");
         removed += clean_dir(&dir, dry_run);
     }
-    if cat == "packages" || cat == "all" {
+    if category == CleanCategory::Packages || category == CleanCategory::All {
         // mark: installed entries + history + legacy undo
         let root = &ctx.root;
         let mut keep = std::collections::BTreeSet::new();

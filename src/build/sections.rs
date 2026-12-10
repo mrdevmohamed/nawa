@@ -220,7 +220,9 @@ pub(crate) fn run_sections(
                         sandbox_cfg,
                         opts,
                     ) {
-                        crate::nawa_warn!("check failed for {} (continuing): {e:#}", rec.id());
+                        crate::nawa_warn_chain!(
+                            e.context(format!("check failed for {} (continuing)", rec.id()))
+                        );
                     }
                     continue;
                 }

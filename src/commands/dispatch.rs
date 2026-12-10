@@ -85,9 +85,8 @@ pub(crate) fn run(ctx: &Ctx, cmd: Cmd, track_package_changes: bool) -> (Result<(
 pub(crate) fn should_run_post_transaction_hooks(cmd: &Cmd) -> bool {
     match cmd {
         Cmd::Build { install, .. } => *install,
-        Cmd::Install { .. } | Cmd::Update { .. } | Cmd::Remove { .. } | Cmd::Rollback { .. } => {
-            true
-        }
+        Cmd::Install { .. } | Cmd::Update { .. } | Cmd::Remove { .. } => true,
+        Cmd::Rollback { dry_run, .. } => !*dry_run,
         Cmd::Autoremove { dry_run, .. } => !*dry_run,
         Cmd::Upgrade { dry_run, .. } => !*dry_run,
         Cmd::Group { action } => match action {
@@ -190,25 +189,19 @@ fn run_package_command(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             flags,
             no_deps,
             key,
-            build,
-            from_repo,
-            from,
-            repo,
+            source,
         } => {
-            let mode = resolve_mode(build, from_repo, from.as_deref())?;
-            cmd_install(ctx, &targets, &flags, no_deps, key, mode, repo)
+            let mode = resolve_mode(source.build, source.from_repo, source.from.as_deref())?;
+            cmd_install(ctx, &targets, &flags, no_deps, key, mode, source.repo)
         }
         Cmd::Outdated => cmd_outdated(ctx),
         Cmd::Update {
             names,
             flags,
-            build,
-            from_repo,
-            from,
-            repo,
+            source,
         } => {
-            let mode = resolve_mode(build, from_repo, from.as_deref())?;
-            cmd_update(ctx, &names, &flags, mode, repo)
+            let mode = resolve_mode(source.build, source.from_repo, source.from.as_deref())?;
+            cmd_update(ctx, &names, &flags, mode, source.repo)
         }
         Cmd::Autoremove {
             dry_run,
@@ -268,7 +261,9 @@ fn run_package_command(ctx: &Ctx, cmd: Cmd) -> Result<()> {
                 },
             )
         }
-        Cmd::Rollback { name } => crate::install::rollback(&name, &ctx.root),
+        Cmd::Rollback { name, dry_run, yes } => {
+            crate::install::rollback(&name, &ctx.root, yes, dry_run)
+        }
         Cmd::History { action, limit } => cmd_history(ctx, action, limit),
         other => run_repo_command(ctx, other),
     }
@@ -279,50 +274,44 @@ fn run_repo_command(ctx: &Ctx, cmd: Cmd) -> Result<()> {
     match cmd {
         Cmd::RepoCreate {
             dir,
-            out,
+            publish,
             sign,
             key,
             index_version,
             locations,
-            recipes,
-            recipes_rev,
-            groups,
         } => cmd_repo_create(
             &dir,
-            out,
+            publish.out,
             sign,
             key.as_deref(),
             index_version,
             locations.as_deref(),
-            recipes.as_deref(),
-            recipes_rev.as_deref(),
-            groups.as_deref(),
+            publish.recipes.as_deref(),
+            publish.recipes_rev.as_deref(),
+            publish.groups.as_deref(),
         ),
         Cmd::RepoUpdate {
             dir,
             base,
             trust_key,
-            out,
+            publish,
             add_entries,
             remove,
             drop,
             locations,
-            recipes,
-            recipes_rev,
-            groups,
             key,
         } => cmd_repo_update(
             &dir,
             &base,
             &trust_key,
-            out,
+            publish.out,
             add_entries.as_deref(),
             remove,
             drop,
             locations.as_deref(),
-            recipes.as_deref(),
-            recipes_rev.as_deref(),
-            groups.as_deref(),
+            publish.recipes.as_deref(),
+            publish.recipes_rev.as_deref(),
+            publish.groups.as_deref(),
             key.as_deref(),
         ),
         Cmd::Keygen { out } => cmd_keygen(out),
@@ -384,7 +373,7 @@ fn run_repo_command(ctx: &Ctx, cmd: Cmd) -> Result<()> {
         ),
         Cmd::Recipe { action } => cmd_recipe(ctx, action),
         Cmd::Clean { category, dry_run } => {
-            crate::commands::repositories::cmd_clean(ctx, &category, dry_run)
+            crate::commands::repositories::cmd_clean(ctx, category, dry_run)
         }
         other => run_admin_command(ctx, other),
     }

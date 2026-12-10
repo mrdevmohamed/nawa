@@ -138,21 +138,8 @@ pub(crate) enum Cmd {
         /// instead of the trust store
         #[arg(long)]
         key: Option<PathBuf>,
-        /// Always build from the recipes (same as `--from build`)
-        #[arg(short = 'b', long, conflicts_with_all = ["from_repo", "from"])]
-        build: bool,
-        /// Install from the repository only; a package it lacks is an error
-        /// (same as `--from repo`)
-        #[arg(short = 'r', long = "from-repo", conflicts_with = "from")]
-        from_repo: bool,
-        /// Where packages come from: auto | repo | build | ask
-        /// (default: `install_mode` in nawa.toml, else auto)
-        #[arg(long, value_name = "MODE")]
-        from: Option<String>,
-        /// Repository directory or http(s) URL for this run
-        /// (default: the `repo` key in nawa.toml / $NAWA_REPO / built-in)
-        #[arg(long, value_name = "DIR_OR_URL")]
-        repo: Option<String>,
+        #[command(flatten)]
+        source: SourceFlags,
     },
 
     /// List installed packages whose recipe has a newer version
@@ -165,18 +152,8 @@ pub(crate) enum Cmd {
         names: Vec<String>,
         #[command(flatten)]
         flags: PlanFlags,
-        /// Always build from the recipes (the default)
-        #[arg(short = 'b', long, conflicts_with_all = ["from_repo", "from"])]
-        build: bool,
-        /// Use only the binary repository; fail if it cannot provide an update
-        #[arg(short = 'r', long = "from-repo", conflicts_with = "from")]
-        from_repo: bool,
-        /// Package source: build | repo | auto | ask
-        #[arg(long, value_name = "MODE")]
-        from: Option<String>,
-        /// Repository directory or http(s) URL for this run
-        #[arg(long, value_name = "DIR_OR_URL")]
-        repo: Option<String>,
+        #[command(flatten)]
+        source: SourceFlags,
     },
 
     /// Remove dependency packages that nothing needs any more
@@ -293,8 +270,8 @@ pub(crate) enum Cmd {
     #[command(name = "repo-create")]
     RepoCreate {
         dir: PathBuf,
-        #[arg(long, default_value = "index.toml")]
-        out: PathBuf,
+        #[command(flatten)]
+        publish: RepoPublishFields,
         /// Sign index.toml after writing it
         #[arg(long)]
         sign: bool,
@@ -307,15 +284,6 @@ pub(crate) enum Cmd {
         /// TOML manifest containing package_urls and recipe_urls (required for schemas 3–5)
         #[arg(long)]
         locations: Option<PathBuf>,
-        /// Also pack this recipe tree into the repository (for `nawa sync`)
-        #[arg(long, requires = "recipes_rev")]
-        recipes: Option<PathBuf>,
-        /// Revision recorded for --recipes (commit sha or tag)
-        #[arg(long, requires = "recipes")]
-        recipes_rev: Option<String>,
-        /// Publish this validated group catalog as signed index metadata
-        #[arg(long, requires = "sign")]
-        groups: Option<PathBuf>,
     },
 
     /// Update a signed repository index incrementally; no archive is opened
@@ -329,8 +297,8 @@ pub(crate) enum Cmd {
         /// public key that must have signed --base; the update refuses otherwise
         #[arg(long)]
         trust_key: PathBuf,
-        #[arg(long, default_value = "index.toml")]
-        out: PathBuf,
+        #[command(flatten)]
+        publish: RepoPublishFields,
         /// TOML file with [[package]] entries for the new archives
         #[arg(long)]
         add_entries: Option<PathBuf>,
@@ -343,16 +311,6 @@ pub(crate) enum Cmd {
         /// TOML manifest with package_urls and recipe_urls (schema-3 base index)
         #[arg(long)]
         locations: Option<PathBuf>,
-        /// Also pack this recipe tree into the repository (for `nawa sync`)
-        #[arg(long, requires = "recipes_rev")]
-        recipes: Option<PathBuf>,
-        /// Revision recorded for --recipes (commit sha or tag)
-        #[arg(long, requires = "recipes")]
-        recipes_rev: Option<String>,
-        /// Publish this validated group catalog as signed index metadata
-        /// (without it the base index keeps its groups entry)
-        #[arg(long)]
-        groups: Option<PathBuf>,
         /// Signing key; the updated index is always signed
         #[arg(long)]
         key: Option<PathBuf>,
@@ -405,7 +363,7 @@ pub(crate) enum Cmd {
         #[arg(long)]
         repo: Option<String>,
         /// Show the upgrade plan without changing anything
-        #[arg(long)]
+        #[arg(short = 'n', long)]
         dry_run: bool,
         /// Overwrite files owned by other packages
         #[arg(long)]
@@ -419,7 +377,15 @@ pub(crate) enum Cmd {
     },
 
     /// Roll a package back to the version recorded in its undo log
-    Rollback { name: String },
+    Rollback {
+        name: String,
+        /// Show what would be rolled back, change nothing
+        #[arg(short = 'n', long)]
+        dry_run: bool,
+        /// Do not ask for confirmation (non-interactive runs REQUIRE this)
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
 
     /// List configured repositories and their state (no downloads)
     Repolist {
@@ -485,7 +451,7 @@ pub(crate) enum Cmd {
 
     /// Garbage-collect caches, keeping everything referenced
     Clean {
-        category: String,
+        category: CleanCategory,
         /// show what would be removed, remove nothing
         #[arg(short = 'n', long)]
         dry_run: bool,
@@ -566,6 +532,58 @@ pub(crate) enum Cmd {
     External(Vec<OsString>),
 }
 
+/// Output and publishing options shared by `repo-create` and
+/// `repo-update`. (The `repo-create --groups` requirement for `--sign`
+/// is enforced at runtime in cmd_repo_create: groups need index
+/// v2+, and v2+ always requires --sign.)
+#[derive(clap::Args, Clone)]
+pub(crate) struct RepoPublishFields {
+    /// Output index file (a relative path lands inside the repo dir)
+    #[arg(long, default_value = "index.toml")]
+    pub(crate) out: PathBuf,
+    /// Also pack this recipe tree into the repository (for `nawa sync`)
+    #[arg(long, requires = "recipes_rev")]
+    pub(crate) recipes: Option<PathBuf>,
+    /// Revision recorded for --recipes (commit sha or tag)
+    #[arg(long, requires = "recipes")]
+    pub(crate) recipes_rev: Option<String>,
+    /// Publish this validated group catalog as signed index metadata
+    #[arg(long)]
+    pub(crate) groups: Option<PathBuf>,
+}
+
+/// Cache categories `nawa clean` understands. Parsed by clap
+/// (case-insensitive), so an unknown category fails at the CLI with the
+/// valid values listed instead of inside the command.
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CleanCategory {
+    Metadata,
+    Packages,
+    Sources,
+    Layers,
+    All,
+}
+
+/// Where packages come from, shared by install and update.
+#[derive(clap::Args, Clone)]
+pub(crate) struct SourceFlags {
+    /// Always build from the recipes (same as `--from build`; the default for update)
+    #[arg(short = 'b', long, conflicts_with_all = ["from_repo", "from"])]
+    pub(crate) build: bool,
+    /// Use only the binary repository; fail if it cannot provide a package
+    /// (same as `--from repo`)
+    #[arg(short = 'r', long = "from-repo", conflicts_with = "from")]
+    pub(crate) from_repo: bool,
+    /// Where packages come from: auto | repo | build | ask
+    /// (default: `install_mode` in nawa.toml, else auto)
+    #[arg(long, value_name = "MODE")]
+    pub(crate) from: Option<String>,
+    /// Repository directory or http(s) URL for this run
+    /// (default: the `repo` key in nawa.toml / $NAWA_REPO / built-in)
+    #[arg(long, value_name = "DIR_OR_URL")]
+    pub(crate) repo: Option<String>,
+}
+
 /// Flags shared by the commands that build and install by name.
 #[derive(clap::Args, Clone)]
 pub(crate) struct PlanFlags {
@@ -620,10 +638,15 @@ impl Cmd {
                     Request::InstallByName
                 }
             }
-            Cmd::Remove { .. }
-            | Cmd::Rollback { .. }
-            | Cmd::Autoremove { .. }
-            | Cmd::History { .. } => Request::MutateDb,
+            Cmd::Remove { .. } | Cmd::Autoremove { .. } | Cmd::History { .. } => Request::MutateDb,
+            // a dry-run rollback only reads the undo record and the db
+            Cmd::Rollback { dry_run, .. } => {
+                if *dry_run {
+                    Request::ReadDb
+                } else {
+                    Request::MutateDb
+                }
+            }
             Cmd::Upgrade { dry_run, .. } => Request::Upgrade { dry_run: *dry_run },
             // `build --install` / `update` lock themselves around the install
             // step only (holding the db lock through a full build would starve
@@ -889,6 +912,72 @@ mod tests {
                 None,
                 "{args:?} needs no database"
             );
+        }
+    }
+
+    fn parse_cmd(args: &[&str]) -> Cmd {
+        let mut full = vec!["nawa"];
+        full.extend_from_slice(args);
+        Cli::try_parse_from(full).unwrap().cmd
+    }
+
+    #[test]
+    fn clean_category_is_a_value_enum_and_case_insensitive() {
+        for (spelled, want) in [
+            ("metadata", CleanCategory::Metadata),
+            ("METADATA", CleanCategory::Metadata),
+            ("Packages", CleanCategory::Packages),
+            ("all", CleanCategory::All),
+        ] {
+            assert_eq!(
+                match parse_cmd(&["clean", spelled, "--dry-run"]) {
+                    Cmd::Clean { category, .. } => category,
+                    _ => panic!("expected a clean command"),
+                },
+                want,
+                "{spelled} should parse as {want:?}"
+            );
+        }
+        assert!(Cli::try_parse_from(["nawa", "clean", "bogus"]).is_err());
+    }
+
+    #[test]
+    fn upgrade_dry_run_takes_short_n_and_rollback_takes_yes_and_dry_run() {
+        assert!(matches!(
+            parse_cmd(&["upgrade", "-n"]),
+            Cmd::Upgrade { dry_run: true, .. }
+        ));
+        assert!(matches!(
+            parse_cmd(&["rollback", "curl", "--dry-run", "--yes"]),
+            Cmd::Rollback {
+                dry_run: true,
+                yes: true,
+                ..
+            }
+        ));
+        // a dry-run rollback is a read-only lock, like upgrade --dry-run
+        assert_eq!(
+            lock_need(&parsed_request(&["rollback", "curl", "--dry-run"])),
+            Some(crate::application::lifecycle::LockNeed::Shared)
+        );
+        assert_eq!(
+            lock_need(&parsed_request(&["rollback", "curl"])),
+            Some(crate::application::lifecycle::LockNeed::Exclusive)
+        );
+    }
+
+    #[test]
+    fn install_and_update_share_the_source_flags() {
+        for args in [
+            ["install", "curl", "--from", "repo"].as_slice(),
+            ["update", "--from", "repo"].as_slice(),
+        ] {
+            let cmd = parse_cmd(args);
+            let source = match cmd {
+                Cmd::Install { source, .. } | Cmd::Update { source, .. } => source,
+                _ => panic!("expected install or update"),
+            };
+            assert_eq!(source.from.as_deref(), Some("repo"));
         }
     }
 }

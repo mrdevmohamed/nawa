@@ -420,7 +420,7 @@ fn record_artifact(
                     repo_id,
                 } => {
                     if let Err(e) = artifact::save_provenance(root, &prov) {
-                        crate::nawa_warn!("could not record artifact provenance: {e:#}");
+                        crate::nawa_warn_chain!(e.context("could not record artifact provenance"));
                     } else if let (Some(idx), Some(key)) = (index_bytes, signer_public) {
                         if let Err(e) = artifact::retain_repository_proof(
                             root,
@@ -431,13 +431,13 @@ fn record_artifact(
                             repo_id.as_deref().unwrap_or("repository"),
                             true,
                         ) {
-                            crate::nawa_warn!("could not retain repository proof: {e:#}");
+                            crate::nawa_warn_chain!(e.context("could not retain repository proof"));
                         }
                     }
                 }
                 InstallAuth::Detached { trusted: true } => {
                     if let Err(e) = artifact::save_provenance(root, &prov) {
-                        crate::nawa_warn!("could not record artifact provenance: {e:#}");
+                        crate::nawa_warn_chain!(e.context("could not record artifact provenance"));
                     } else {
                         // retain the detached signature that verified these
                         // bytes, so a later rollback can re-verify it
@@ -454,21 +454,25 @@ fn record_artifact(
                                 &fingerprint,
                                 true,
                             ) {
-                                crate::nawa_warn!("could not retain detached signature: {e:#}");
+                                crate::nawa_warn_chain!(
+                                    e.context("could not retain detached signature")
+                                );
                             }
                         }
                     }
                 }
                 _ => {
                     if let Err(e) = artifact::save_provenance(root, &prov) {
-                        crate::nawa_warn!("could not record artifact provenance: {e:#}");
+                        crate::nawa_warn_chain!(e.context("could not record artifact provenance"));
                     }
                 }
             }
             Some(digest)
         }
         Err(e) => {
-            crate::nawa_warn!("could not store the archive as a content-addressed object: {e:#}");
+            crate::nawa_warn_chain!(
+                e.context("could not store the archive as a content-addressed object")
+            );
             None
         }
     }

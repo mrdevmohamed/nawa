@@ -16,7 +16,7 @@ use crate::install::{
     install_archive_pinned, FileJournalId, IndexProofOpts, InstallOpts,
 };
 
-pub(crate) fn rollback(name: &str, root: &Path) -> Result<()> {
+pub(crate) fn rollback(name: &str, root: &Path, yes: bool, dry_run: bool) -> Result<()> {
     let db = Db::new(root);
     crate::adapters::db::validate_name(name)?;
     let previous = match resolve_previous(root, name)? {
@@ -44,6 +44,16 @@ pub(crate) fn rollback(name: &str, root: &Path) -> Result<()> {
             .unwrap_or_else(|| "(removed)".into()),
         prev.version_full()
     );
+    if dry_run {
+        crate::nawa_info!("dry run — nothing changed");
+        return Ok(());
+    }
+    // a rollback replaces the installed version, so it asks like any other
+    // destructive command unless --yes was passed
+    crate::presentation::confirm::confirm(
+        &format!("nawa: roll back {name} to {}?", prev.version_full()),
+        yes,
+    )?;
 
     // Verify exact archived bytes and retained authentication evidence before
     // opening a transaction or touching the installed package.

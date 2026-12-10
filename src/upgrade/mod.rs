@@ -687,7 +687,7 @@ mod tests {
         .unwrap();
 
         // rollback to the pre-upgrade version
-        crate::install::rollback("demo", &root).unwrap();
+        crate::install::rollback("demo", &root, true, false).unwrap();
         assert_eq!(std::fs::read(root.join("bin")).unwrap(), b"one");
         let _ = std::fs::remove_dir_all(&base);
     }

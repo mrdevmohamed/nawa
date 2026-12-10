@@ -32,7 +32,10 @@ pub(crate) fn cmd_search(ctx: &Ctx, term: &str, glob: bool) -> Result<()> {
         };
         println!(
             "{mark} {} {}  {}",
-            pal.name(&format!("{nl:<24}")),
+            pal.name(&format!(
+                "{:<24}",
+                crate::presentation::table::truncate(&nl, 24)
+            )),
             pal.ver(&format!(
                 "{:<12}",
                 format!("{}-{}", rec.package.version, rec.package.rel)
@@ -41,11 +44,7 @@ pub(crate) fn cmd_search(ctx: &Ctx, term: &str, glob: bool) -> Result<()> {
         );
     }
     if hits == 0 {
-        crate::nawa_info_stderr!(
-            "{} no recipes match {term:?} in {}",
-            pal.warn("note:"),
-            ctx.recipes.display()
-        );
+        crate::nawa_note_stderr!("no recipes match {term:?} in {}", ctx.recipes.display());
         std::process::exit(1);
     }
     Ok(())
@@ -529,7 +528,7 @@ pub(crate) fn revdep_note(ctx: &Ctx, changed: &[String]) -> Option<String> {
     let rep = match checked {
         Ok(r) => r,
         Err(e) => {
-            crate::nawa_warn!("revdep check failed: {e:#}");
+            crate::nawa_warn_chain!(e.context("revdep check failed"));
             return None;
         }
     };

@@ -78,16 +78,23 @@ _nawa() {
         'remove:Remove an installed package'
         'files:List files owned by an installed package'
         'owner:Find which package owns a file'
+        'revdep:Check installed ELF files for broken shared-library links'
         'repo-create:Create a repository index'
         'repo-update:Update a repository index incrementally'
+        'sync:Fetch the newest recipe tree from the repository'
         'keygen:Generate an ed25519 signing keypair'
         'sign:Sign a package archive or index'
         'verify:Verify a signature'
         'trust:Add a public key to the trust store'
         'upgrade:Upgrade installed packages from a repository'
         'rollback:Roll a package back to the previous version'
+        'repolist:List configured repositories and their state'
+        'makecache:Refresh repository metadata caches'
+        'repoquery:Query repository metadata without downloading any archive'
         'fetch:Download and verify external sources, then run the fetch backends'
         'recipe:Inspect and check recipes (check: source-independent warnings)'
+        'clean:Garbage-collect caches, keeping everything referenced'
+        'group:Install/remove groups of packages'
         'history:Show the package transaction history'
         'plugin:Manage and run plugins'
         'config:Show the effective configuration'
@@ -108,6 +115,18 @@ _nawa() {
                 _files ;;
             config)
                 _values 'action' show ;;
+            history)
+                if (( CURRENT == 3 )); then
+                    _values 'action' list info undo
+                fi ;;
+            plugin)
+                if (( CURRENT == 3 )); then
+                    _values 'action' list info enable disable grant revoke run
+                fi ;;
+            group)
+                if (( CURRENT == 3 )); then
+                    _values 'action' list info install remove
+                fi ;;
             system)
                 case $CURRENT in
                     3) _values 'action' status profile explain ;;
@@ -140,12 +159,19 @@ complete -c nawa -n '__fish_use_subcommand' -a 'remove' -d 'Remove an installed 
 complete -c nawa -n '__fish_use_subcommand' -a 'fetch' -d 'Download and verify sources, then run the fetch backends'
 complete -c nawa -n '__fish_use_subcommand' -a 'recipe' -d 'Inspect and check recipes'
 complete -c nawa -n '__fish_seen_subcommand_from recipe' -a 'check' -d 'Source-independent recipe warnings'
-complete -c nawa -n '__fish_use_subcommand' -a 'files owner repo-create repo-update keygen sign verify trust upgrade rollback config system init completions'
+complete -c nawa -n '__fish_use_subcommand' -a 'files owner revdep repo-create repo-update sync keygen sign verify trust upgrade rollback repolist makecache repoquery config system init completions'
+complete -c nawa -n '__fish_use_subcommand' -a 'clean group history plugin' -d 'Cache cleanup, package groups, history and plugins'
 # package names, completed dynamically
 set -l pkg_cmds build install update deps deps-all info files remove rollback why query list
 complete -c nawa -n "__fish_seen_subcommand_from $pkg_cmds" -a "(nawa __complete_pkgs 2>/dev/null)"
 # config actions
 complete -c nawa -n '__fish_seen_subcommand_from config' -a 'show'
+# history actions
+complete -c nawa -n '__fish_seen_subcommand_from history' -a 'list info undo'
+# plugin actions
+complete -c nawa -n '__fish_seen_subcommand_from plugin' -a 'list info enable disable grant revoke run'
+# group actions
+complete -c nawa -n '__fish_seen_subcommand_from group' -a 'list info install remove'
 # system actions
 complete -c nawa -n '__fish_seen_subcommand_from system' -a 'status profile explain' -d 'System inspection'
 complete -c nawa -n '__fish_seen_subcommand_from profile' -a 'show' -d 'Show the effective system profile'
@@ -156,6 +182,7 @@ complete -c nawa -n '__fish_seen_subcommand_from completions' -a 'bash zsh fish'
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::CommandFactory as _;
 
     #[test]
     fn bash_completion_script_passes_bash_syntax_check() {
@@ -168,5 +195,51 @@ mod tests {
             "generated Bash completion syntax is invalid: {}",
             String::from_utf8_lossy(&output.stderr)
         );
+    }
+
+    /// Every built-in command must be completable in all three shells:
+    /// the hand-written scripts drifted (zsh/fish were missing repolist,
+    /// makecache, repoquery and the history/plugin/group subcommands).
+    /// Hidden commands (sandbox-init, sandbox-probe, __complete_pkgs)
+    /// are excluded on purpose.
+    #[test]
+    fn completion_scripts_cover_every_builtin_command() {
+        let mut names: Vec<String> = Vec::new();
+        for cmd in crate::cli::Cli::command().get_subcommands() {
+            if cmd.is_hide_set() {
+                continue;
+            }
+            names.push(cmd.get_name().to_string());
+            names.extend(cmd.get_aliases().map(str::to_string));
+        }
+        for script in [COMPLETION_BASH, COMPLETION_ZSH, COMPLETION_FISH] {
+            for name in &names {
+                assert!(
+                    script.contains(name.as_str()),
+                    "completion script is missing the `{name}` command"
+                );
+            }
+        }
+        // the subcommand groups the shells complete at depth 2
+        for (group, actions) in [
+            ("history", ["list", "info", "undo"].as_slice()),
+            (
+                "plugin",
+                [
+                    "list", "info", "enable", "disable", "grant", "revoke", "run",
+                ]
+                .as_slice(),
+            ),
+            ("group", ["list", "info", "install", "remove"].as_slice()),
+        ] {
+            for script in [COMPLETION_BASH, COMPLETION_ZSH, COMPLETION_FISH] {
+                for action in actions {
+                    assert!(
+                        script.contains(action),
+                        "completion script is missing the `{group} {action}` subcommand"
+                    );
+                }
+            }
+        }
     }
 }
