@@ -212,7 +212,9 @@ pub(crate) fn progress_line(
             if speed > 0.0 {
                 line.push_str(&format!("  {}/s", format_size(speed as u64)));
                 if let Some(t) = total.filter(|t| *t > done) {
-                    let eta = ((t - done) as f64 / speed).ceil() as u64;
+                    // an ETA is an estimate: round, so a few microseconds
+                    // of test/clock jitter cannot flip 30s to 31s
+                    let eta = ((t - done) as f64 / speed).round() as u64;
                     line.push_str(&format!("  ETA {}", format_duration(eta)));
                 }
             }

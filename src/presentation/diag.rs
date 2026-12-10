@@ -109,9 +109,17 @@ pub(crate) fn render_diagnostic(
     let head = chain.next().map(|c| c.to_string()).unwrap_or_default();
     let label = level.label();
     let style = level.style();
+    // the label style is raw anstyle: only apply it when the palette is
+    // enabled, or plain output would still carry escape codes
+    let styled_label = if p.enabled() {
+        format!("{style}{label}{style:#}")
+    } else {
+        label.to_string()
+    };
     let mut out = format!(
-        "{} {style}{label}{style:#} {}\n",
+        "{} {} {}\n",
         p.brand("nawa:"),
+        styled_label,
         strip_os_error(&head)
     );
     for cause in chain {

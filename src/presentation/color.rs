@@ -41,6 +41,10 @@ impl Palette {
         Palette { enabled }
     }
 
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
     fn wrap(&self, style: Style, s: &str) -> String {
         if self.enabled && !s.is_empty() {
             format!("{style}{s}{style:#}")
@@ -135,15 +139,18 @@ mod tests {
     #[test]
     fn tty_and_env_policy() {
         let _g = color_guard();
+        set_env("TERM", Some("xterm"));
         set_env("NO_COLOR", None);
         set_env("NAWA_COLOR", None);
         assert!(colors_enabled(true));
         assert!(!colors_enabled(false));
+        set_env("TERM", None);
     }
 
     #[test]
     fn no_color_wins_over_tty() {
         let _g = color_guard();
+        set_env("TERM", Some("xterm"));
         set_env("NO_COLOR", Some("1"));
         set_env("NAWA_COLOR", None);
         assert!(!colors_enabled(true));
@@ -151,11 +158,13 @@ mod tests {
         set_env("NO_COLOR", Some(""));
         assert!(colors_enabled(true));
         set_env("NO_COLOR", None);
+        set_env("TERM", None);
     }
 
     #[test]
     fn nawa_color_forces() {
         let _g = color_guard();
+        set_env("TERM", Some("xterm"));
         set_env("NO_COLOR", None);
         set_env("NAWA_COLOR", Some("always"));
         assert!(colors_enabled(false), "always forces colors on a pipe");
@@ -165,6 +174,7 @@ mod tests {
         assert!(colors_enabled(true));
         assert!(!colors_enabled(false));
         set_env("NAWA_COLOR", None);
+        set_env("TERM", None);
     }
 
     #[test]

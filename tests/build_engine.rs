@@ -131,7 +131,17 @@ fn missing_profile_leaves_flags_unset() {
 fn output_is_streamed_to_console_and_log() {
     let d = scratch("stream");
     write_recipe(&d);
+    // default: one line per section on the console; the compiler output
+    // lives in the per-section log only
     let out = build(&d, &[], &[]);
+    assert!(out.status.success());
+    let so = String::from_utf8_lossy(&out.stdout);
+    assert!(!so.contains("out-line-from-compile"), "stdout: {so}");
+    assert!(so.contains("[probe-1.0-1] compile … ok"), "stdout: {so}");
+    let log = fs::read_to_string(d.join("build/probe-1.0-1/build-compile.log")).unwrap();
+    assert!(log.contains("out-line-from-compile") && log.contains("err-line-from-compile"));
+    // --verbose: the compiler output streams live to the console too
+    let out = build(&d, &["-v"], &[]);
     assert!(out.status.success());
     let so = String::from_utf8_lossy(&out.stdout);
     assert!(so.contains("out-line-from-compile"), "stdout: {so}");
@@ -139,8 +149,6 @@ fn output_is_streamed_to_console_and_log() {
         so.contains("err-line-from-compile"),
         "stderr must be merged: {so}"
     );
-    let log = fs::read_to_string(d.join("build/probe-1.0-1/build-compile.log")).unwrap();
-    assert!(log.contains("out-line-from-compile") && log.contains("err-line-from-compile"));
     let _ = fs::remove_dir_all(&d);
 }
 
@@ -154,10 +162,10 @@ fn check_is_skipped_by_default_fatal_with_flag_and_warns_with_nonfatal() {
     assert!(out.status.success());
     assert!(!String::from_utf8_lossy(&out.stdout).contains("running-the-check"));
 
-    // --check: runs, failure aborts, tail of output is quoted
+    // --check: runs, failure aborts, tail of output is quoted on stderr
     let out = build(&d, &[], &["--check"]);
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stdout).contains("running-the-check"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("running-the-check"));
     assert!(String::from_utf8_lossy(&out.stderr).contains("check failed"));
 
     // --check-nonfatal: runs, warns, build still produces the archive

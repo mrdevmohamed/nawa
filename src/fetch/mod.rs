@@ -107,14 +107,16 @@ mod tests {
         assert_eq!(progress_line("x", 3 * mib, None, fresh), "  x  3.0 MiB");
         // a server that lies (more bytes than Content-Length) never prints > 100%
         assert!(progress_line("x", 2 * mib, Some(mib), fresh).ends_with("100%"));
-        // after a second of downloading, speed and ETA appear
+        // after a second of downloading, speed and ETA appear; the
+        // values sit away from unit boundaries (2.0 MiB/s, not 1.0) so a
+        // few microseconds of clock jitter cannot flip the formatting
         let old = fresh - std::time::Duration::from_secs(10);
-        let line = progress_line("x", 10 * mib, Some(40 * mib), old);
-        assert!(line.contains("1.0 MiB/s"), "{line}");
+        let line = progress_line("x", 20 * mib, Some(80 * mib), old);
+        assert!(line.contains("2.0 MiB/s"), "{line}");
         assert!(line.contains("ETA 30s"), "{line}");
         // a finished download shows its average speed and no ETA
-        let done = progress_line("x", 10 * mib, Some(10 * mib), old);
-        assert!(done.contains("1.0 MiB/s"), "{done}");
+        let done = progress_line("x", 20 * mib, Some(20 * mib), old);
+        assert!(done.contains("2.0 MiB/s"), "{done}");
         assert!(!done.contains("ETA"), "{done}");
     }
 

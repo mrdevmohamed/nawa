@@ -297,13 +297,13 @@ fn shared_assessment_reports_legacy_installed_declarations_as_unknown() {
     );
     assert!(
         plan.contains(
-            "unknown: 1 unchanged package(s) (legacy-consumer): runtime dependencies are unknown"
+            "unknown: 1 unchanged package (legacy-consumer): runtime dependencies are unknown"
         ),
         "{plan}"
     );
     assert!(
         plan.contains(
-            "unknown: 1 unchanged package(s) (legacy-consumer): package relations are unknown"
+            "unknown: 1 unchanged package (legacy-consumer): package relations are unknown"
         ),
         "{plan}"
     );

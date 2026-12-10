@@ -451,6 +451,7 @@ pub(crate) enum Cmd {
 
     /// Garbage-collect caches, keeping everything referenced
     Clean {
+        #[arg(ignore_case = true)]
         category: CleanCategory,
         /// show what would be removed, remove nothing
         #[arg(short = 'n', long)]

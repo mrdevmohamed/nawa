@@ -221,7 +221,7 @@ fn outdated_update_and_autoremove() {
     // update only touches what is outdated and keeps the install reason
     let out = ok(&nawa(&d, &["update", "--yes"]));
     assert!(
-        out.contains("1 package(s)") && out.contains("libfoo-2-1"),
+        out.contains("1 package installed") && out.contains("libfoo-2-1"),
         "{out}"
     );
     assert_eq!(
