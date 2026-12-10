@@ -122,7 +122,7 @@ pub(crate) fn run_tracked_hook(
 pub(crate) fn save_hooks(db: &Db, name: &str, hooks: &archive::Hooks) -> Result<()> {
     let p = hooks_path(db, name);
     if hooks.is_empty() {
-        let _ = std::fs::remove_file(&p);
+        crate::adapters::pathutil::remove_file_quietly(&p);
         return Ok(());
     }
     let tmp = p.with_extension("tmp");
@@ -353,7 +353,7 @@ pub(crate) fn run_hook(label: &str, script: &str, root: &Path) -> Result<()> {
             .into_iter()
             .find(|sh| exists_in_root(root, sh));
         match shell {
-            Some(sh) if crate::presentation::diag::is_root() => {
+            Some(sh) if crate::adapters::sys::is_root() => {
                 crate::nawa_info!("running {label} hook in chroot {}", root.display());
                 let status = chroot_command(root, sh, script)?;
                 if !status.success() {
@@ -423,14 +423,14 @@ mod transaction_trigger_tests {
             names,
             vec!["10-early.sh".to_string(), "20-late.sh".to_string()]
         );
-        let _ = std::fs::remove_dir_all(base);
+        crate::adapters::pathutil::remove_dir_quietly(base);
     }
 
     #[test]
     fn missing_trigger_directory_is_a_noop() {
         let base = tmpdir("transaction-triggers-absent");
         assert!(transaction_trigger_scripts(&base).unwrap().is_empty());
-        let _ = std::fs::remove_dir_all(base);
+        crate::adapters::pathutil::remove_dir_quietly(base);
     }
 
     #[cfg(unix)]
@@ -451,6 +451,6 @@ mod transaction_trigger_tests {
             format!("{error:#}").contains("escapes target root"),
             "unexpected error: {error:#}"
         );
-        let _ = std::fs::remove_dir_all(base);
+        crate::adapters::pathutil::remove_dir_quietly(base);
     }
 }

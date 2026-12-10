@@ -15,7 +15,7 @@
 //! `domain::planning::install`, autoremove and removal ordering in
 //! `domain::planning::removal`.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::adapters::config::InstallMode;
@@ -234,7 +234,9 @@ pub(crate) fn install_plan_with_binaries(
                 items.push(Item {
                     rec: known
                         .get(&item.name)
-                        .expect("recipe candidate must retain its recipe")
+                        .ok_or_else(|| {
+                            anyhow::anyhow!("resolved recipe candidate {} has no recipe", item.name)
+                        })?
                         .clone(),
                     why: item.why,
                     replaces: item.replaces,
@@ -278,16 +280,28 @@ pub(crate) fn install_plan_with_binaries(
 /// edges in declaration order, plus the capabilities declared in its
 /// `[capabilities]` table (B3 chain §3). A recipe without the table is
 /// `Provides::Unknown`, never an empty declaration (§7).
-fn candidate_of(rec: &Recipe) -> Candidate {
+///
+/// Capabilities are validated when recipes load, but planning must not panic
+/// on a recipe that reached it unvalidated (e.g. built by hand in a test):
+/// a bad declaration is a planning error, not a crash.
+fn candidate_of(rec: &Recipe) -> Result<Candidate> {
     let provides = match &rec.capabilities {
         None => Provides::Unknown,
         Some(caps) => {
             let normalized = crate::domain::package::metadata::normalize_provides(&caps.provides)
-                .expect("recipe capabilities are validated at load time");
-            Provides::parse_all(&normalized).expect("normalized capabilities parse")
+                .map_err(anyhow::Error::msg)
+                .with_context(|| format!("recipe {} has invalid capabilities", rec.package.name))?;
+            Provides::parse_all(&normalized)
+                .map_err(anyhow::Error::msg)
+                .with_context(|| {
+                    format!(
+                        "recipe {} has capabilities that fail to parse after normalization",
+                        rec.package.name
+                    )
+                })?
         }
     };
-    Candidate {
+    Ok(Candidate {
         name: rec.package.name.clone(),
         version: rec.package.version.clone(),
         rel: rec.package.rel,
@@ -296,13 +310,13 @@ fn candidate_of(rec: &Recipe) -> Candidate {
         origin: CandidateOrigin::Recipe,
         provides,
         relations: rec.relations.clone(),
-    }
+    })
 }
 
-fn candidates_of(known: &BTreeMap<String, Recipe>) -> BTreeMap<String, Candidate> {
+fn candidates_of(known: &BTreeMap<String, Recipe>) -> Result<BTreeMap<String, Candidate>> {
     known
         .iter()
-        .map(|(name, rec)| (name.clone(), candidate_of(rec)))
+        .map(|(name, rec)| Ok((name.clone(), candidate_of(rec)?)))
         .collect()
 }
 
@@ -335,7 +349,7 @@ fn candidates_of_with_binaries(
     mode: InstallMode,
 ) -> Result<BTreeMap<String, Candidate>> {
     match mode {
-        InstallMode::Build => Ok(candidates_of(known)),
+        InstallMode::Build => candidates_of(known),
         // Strict repository mode must resolve the package that will actually
         // be fetched, not the recipe that happens to share its name.
         InstallMode::Repo => binaries
@@ -343,7 +357,7 @@ fn candidates_of_with_binaries(
             .map(|(name, entry)| Ok((name.clone(), binary_candidate_of(entry)?)))
             .collect(),
         InstallMode::Auto | InstallMode::Ask => {
-            let mut candidates = candidates_of(known);
+            let mut candidates = candidates_of(known)?;
             for (name, entry) in binaries {
                 match known.get(name) {
                     Some(recipe) => {
@@ -358,7 +372,7 @@ fn candidates_of_with_binaries(
                             // recipe; Ask can choose either source. Preserve a
                             // recipe action for the executor, but plan a
                             // conservative union of both possible closures.
-                            let mut candidate = candidate_of(recipe);
+                            let mut candidate = candidate_of(recipe)?;
                             let binary = binary_candidate_of(entry)?;
                             candidate.version = binary.version;
                             candidate.rel = binary.rel;
@@ -394,20 +408,20 @@ fn candidates_of_with_binaries(
 pub(crate) fn outdated<'a>(
     installed: &'a [Entry],
     known: &'a BTreeMap<String, Recipe>,
-) -> Vec<(&'a Entry, &'a Recipe)> {
+) -> Result<Vec<(&'a Entry, &'a Recipe)>> {
     let installed_full: Vec<(String, String)> = installed
         .iter()
         .map(|e| (e.name.clone(), full(&e.version, e.rel)))
         .collect();
     let by_name: HashMap<&str, &Entry> = installed.iter().map(|e| (e.name.as_str(), e)).collect();
-    install::outdated(&installed_full, &candidates_of(known))
+    Ok(install::outdated(&installed_full, &candidates_of(known)?)
         .into_iter()
         .filter_map(|name| {
             let e = by_name.get(name.as_str())?;
             let r = known.get(&name)?;
             Some((*e, r))
         })
-        .collect()
+        .collect())
 }
 
 /// Dependency packages nothing needs any more.
@@ -636,7 +650,7 @@ mod tests {
             entry("b", "1", "explicit", &[]),
             entry("c", "1", "explicit", &[]),
         ];
-        let o = outdated(&have, &known);
+        let o = outdated(&have, &known).unwrap();
         assert_eq!(o.len(), 1);
         assert_eq!(o[0].0.name, "a");
     }

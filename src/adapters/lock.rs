@@ -180,10 +180,13 @@ pub(crate) fn try_acquire(root: &Path, mode: Mode) -> Result<Attempt> {
     }
 
     if mode == Mode::Exclusive {
-        // informational only (who to blame in the "waiting" message)
+        // informational only (who to blame in the "waiting" message), but a
+        // lock file we cannot write is a broken lock: fail loudly instead of
+        // leaving a stale/empty pid behind for the next waiter to read.
         let mut f = &file;
-        let _ = file.set_len(0);
-        let _ = writeln!(f, "{}", std::process::id());
+        file.set_len(0).context("truncate the database lock file")?;
+        writeln!(f, "{}", std::process::id())
+            .context("write our pid into the database lock file")?;
     }
     Ok(Attempt::Locked(DbLock { _file: file }))
 }

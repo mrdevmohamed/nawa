@@ -247,23 +247,28 @@ pub(crate) fn undo_steps(steps: &[Step], bak_root: &Path) {
     for step in steps.iter().rev() {
         match step {
             Step::Created(p) => {
-                let _ = std::fs::remove_file(p);
+                crate::adapters::pathutil::remove_file_quietly(p);
             }
             Step::Replaced { dest, bak } => {
                 if std::fs::symlink_metadata(bak).is_ok() {
-                    let _ = std::fs::remove_file(dest);
-                    let _ = std::fs::rename(bak, dest);
+                    crate::adapters::pathutil::remove_file_quietly(dest);
+                    if let Err(e) = std::fs::rename(bak, dest) {
+                        crate::nawa_warn!(
+                            "could not restore {} from its backup: {e:#}",
+                            dest.display()
+                        );
+                    }
                 }
             }
             Step::Db { dir, backup } => {
-                let _ = std::fs::remove_dir_all(dir);
+                crate::adapters::pathutil::remove_dir_quietly(dir);
                 if let Some(b) = backup {
                     let _ = copy_dir(b, dir);
                 }
             }
         }
     }
-    let _ = std::fs::remove_dir_all(bak_root);
+    crate::adapters::pathutil::remove_dir_quietly(bak_root);
 }
 
 /// Undo journal for `move_tree`: every file that replaces an existing one is
@@ -387,7 +392,7 @@ impl Tx {
                 .map(|n| n.to_os_string())
                 .unwrap_or_default();
             let b = self.bak_root.join(".db").join(name);
-            let _ = std::fs::remove_dir_all(&b);
+            crate::adapters::pathutil::remove_dir_quietly(&b);
             // complete the copy BEFORE journaling it: a crash mid-copy then
             // leaves no record, and the db has not been touched yet
             copy_dir(dir, &b)?;
@@ -409,7 +414,7 @@ impl Tx {
         undo_steps(&self.steps, &self.bak_root);
         self.steps.clear();
         if let Some(j) = self.journal.take() {
-            let _ = std::fs::remove_file(&j.path);
+            crate::adapters::pathutil::remove_file_quietly(&j.path);
         }
         self.done = true;
     }
@@ -418,11 +423,13 @@ impl Tx {
         if let Some(j) = self.journal.as_mut() {
             // once COMMIT is durable the transaction counts as done: a crash
             // from here on only has bak leftovers to tidy, never to restore
-            let _ = j.mark_committed();
+            if let Err(e) = j.mark_committed() {
+                crate::nawa_warn!("could not mark the install journal committed: {e:#} (a later crash-recovery pass may try to roll this transaction back)");
+            }
         }
-        let _ = std::fs::remove_dir_all(&self.bak_root);
+        crate::adapters::pathutil::remove_dir_quietly(&self.bak_root);
         if let Some(j) = self.journal.take() {
-            let _ = std::fs::remove_file(&j.path);
+            crate::adapters::pathutil::remove_file_quietly(&j.path);
         }
         self.done = true;
     }
@@ -470,12 +477,12 @@ pub(crate) fn recover(root: &Path) -> Result<Vec<String>> {
             .map(|id| format!(", tx {} step {}", id.tx, id.step))
             .unwrap_or_default();
         if parsed.committed {
-            let _ = std::fs::remove_dir_all(&parsed.bak_root);
+            crate::adapters::pathutil::remove_dir_quietly(&parsed.bak_root);
             notes.push(format!(
                 "finished cleaning up a completed transaction ({name}{link})"
             ));
         } else if parsed.steps.is_empty() {
-            let _ = std::fs::remove_dir_all(&parsed.bak_root);
+            crate::adapters::pathutil::remove_dir_quietly(&parsed.bak_root);
         } else {
             undo_steps(&parsed.steps, &parsed.bak_root);
             notes.push(format!(
@@ -484,10 +491,10 @@ pub(crate) fn recover(root: &Path) -> Result<Vec<String>> {
                 parsed.steps.len()
             ));
         }
-        let _ = std::fs::remove_file(&path);
+        crate::adapters::pathutil::remove_file_quietly(&path);
     }
     for d in stale_dirs {
-        let _ = std::fs::remove_dir_all(&d);
+        crate::adapters::pathutil::remove_dir_quietly(&d);
     }
     Ok(notes)
 }

@@ -297,7 +297,7 @@ mod tests {
         let package = entry("demo", "1.0", &"a".repeat(64));
         let db = Db::new(&root);
         db.add(&package, &[], &Default::default()).unwrap();
-        db.remove("demo").unwrap();
+        db.remove_record("demo").unwrap();
         let record = remove_record(
             &root,
             &Err(anyhow::anyhow!("post-remove hook failed")),

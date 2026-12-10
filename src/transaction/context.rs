@@ -540,7 +540,7 @@ mod tests {
                         .unwrap_or(""),
                 )
                 .unwrap();
-            Db::new(&root).remove("demo").unwrap();
+            Db::new(&root).remove_record("demo").unwrap();
             rec.step_result(
                 undo_step,
                 "demo",

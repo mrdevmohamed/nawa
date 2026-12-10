@@ -294,15 +294,15 @@ pub(crate) fn assemble_cached(
                 std::process::id(),
                 &sha[..16.min(sha.len())]
             ));
-            let _ = std::fs::remove_dir_all(&tmp);
+            crate::adapters::pathutil::remove_dir_quietly(&tmp);
             std::fs::create_dir_all(&tmp).with_context(|| format!("create {}", tmp.display()))?;
             if let Err(e) = extract_and_index(&archive, &tmp, name, &mut BTreeMap::new()) {
-                let _ = std::fs::remove_dir_all(&tmp);
+                crate::adapters::pathutil::remove_dir_quietly(&tmp);
                 return Err(e)
                     .with_context(|| format!("extract {} into its layer", archive.display()));
             }
             if let Err(e) = std::fs::rename(&tmp, &layer) {
-                let _ = std::fs::remove_dir_all(&tmp);
+                crate::adapters::pathutil::remove_dir_quietly(&tmp);
                 return Err(
                     anyhow::Error::new(e).context(format!("publish layer {}", layer.display()))
                 );

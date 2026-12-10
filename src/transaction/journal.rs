@@ -33,10 +33,11 @@ pub(crate) struct StepIntent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub precondition: Option<PackageState>,
     /// Desired identity after the mutation (absent = removed).
-    #[allow(dead_code)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<PackageState>,
     /// Content-addressed archive reference used by the step, when there is one.
+    // Written into the intent record for forensics; recovery keys on the
+    // target state, never this digest.
     #[allow(dead_code)]
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub artifact_sha256: String,
@@ -83,7 +84,7 @@ pub(crate) fn write_intent(root: &Path, intent: &StepIntent) -> Result<()> {
     if intent.schema != SCHEMA_VERSION {
         anyhow::bail!("unsupported step-intent schema {}", intent.schema);
     }
-    crate::adapters::db::check_name(&intent.package)?;
+    crate::adapters::db::validate_name(&intent.package)?;
     let path = intent_path(root, intent.tx, intent.step);
     atomic::write_atomic(&path, toml::to_string_pretty(intent)?.as_bytes(), 0o600)
 }
@@ -93,7 +94,7 @@ pub(crate) fn write_result(root: &Path, result: &StepResult) -> Result<()> {
     if result.schema != SCHEMA_VERSION {
         anyhow::bail!("unsupported step-result schema {}", result.schema);
     }
-    crate::adapters::db::check_name(&result.package)?;
+    crate::adapters::db::validate_name(&result.package)?;
     let path = result_path(root, result.tx, result.step);
     atomic::write_atomic(&path, toml::to_string_pretty(result)?.as_bytes(), 0o600)
 }
@@ -181,11 +182,7 @@ pub(crate) fn pending_steps(root: &Path, tx: u64) -> Result<Vec<(u32, StepIntent
 pub(crate) fn journaled_transactions(root: &Path) -> Result<Vec<u64>> {
     let dir = super::history::history_dir(root).join("journal");
     let mut out = Vec::new();
-    let rd = match std::fs::read_dir(&dir) {
-        Ok(rd) => rd,
-        Err(_) => return Ok(out),
-    };
-    for e in rd.filter_map(|e| e.ok()) {
+    for e in crate::adapters::fswalk::read_dir_ok(&dir) {
         let n = e.file_name().to_string_lossy().to_string();
         if let Some(id) = e.path().is_dir().then(|| n.parse::<u64>().ok()).flatten() {
             out.push(id);

@@ -129,11 +129,8 @@ pub(crate) fn system_dirs(root: &Path, extra: &[String]) -> Vec<String> {
 
 /// Names in `<root>/<dir>` matching `pat`, sorted.
 fn matching_files(root: &Path, dir: &Path, pat: &str) -> Vec<String> {
-    let Ok(rd) = std::fs::read_dir(root.join(dir)) else {
-        return Vec::new();
-    };
-    let mut names: Vec<String> = rd
-        .filter_map(|e| e.ok())
+    let mut names: Vec<String> = crate::adapters::fswalk::read_dir_ok(&root.join(dir))
+        .into_iter()
         .filter_map(|e| e.file_name().into_string().ok())
         .filter(|n| glob_match(pat, n))
         .collect();
@@ -475,8 +472,7 @@ pub(crate) fn affected(db: &Db, changed: &[String]) -> Result<Vec<String>> {
 
 /// `pkgname` of a package archive (`.PKGINFO`), if it can be read.
 pub(crate) fn archive_name(archive: &Path) -> Option<String> {
-    let info = crate::adapters::archive::read_pkginfo(archive).ok()?;
-    crate::adapters::archive::parse_pkginfo(&info)
+    crate::adapters::archive::load_pkginfo_map(archive)
         .ok()?
         .remove("pkgname")
 }
@@ -579,11 +575,8 @@ fn name_guesses(lib: &str) -> Vec<String> {
 /// library name → packages whose archive in `dir` ships it.
 fn archive_providers(dir: &Path, wanted: &BTreeSet<String>) -> BTreeMap<String, Vec<String>> {
     let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return out;
-    };
-    let mut files: Vec<std::path::PathBuf> = rd
-        .filter_map(|e| e.ok())
+    let mut files: Vec<std::path::PathBuf> = crate::adapters::fswalk::read_dir_ok(dir)
+        .into_iter()
         .map(|e| e.path())
         .filter(|p| p.to_string_lossy().ends_with(".nawa.tar.zst"))
         .collect();

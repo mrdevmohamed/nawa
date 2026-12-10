@@ -47,7 +47,7 @@ impl Hooks {
 }
 
 /// Create a package archive from a staging directory (`pkgdir`).
-#[allow(dead_code)] // convenience wrapper; the build engine uses create_with_normalisation
+#[cfg(test)] // test-only convenience wrapper; the build engine uses create_with_normalisation
 pub(crate) fn create(pkgdir: &Path, pkginfo: &str, out: &Path) -> Result<()> {
     create_with_normalisation(pkgdir, pkginfo, None, out, None)
 }
@@ -328,7 +328,7 @@ pub(crate) fn parse_pkginfo(s: &str) -> Result<std::collections::HashMap<String,
     }
     match map.get("pkgname") {
         None => anyhow::bail!(".PKGINFO missing pkgname"),
-        Some(n) => crate::adapters::db::check_name(n)?,
+        Some(n) => crate::adapters::db::validate_name(n)?,
     }
     if let Some(v) = map.get("pkgver") {
         if !crate::adapters::db::valid_version(v) {
@@ -336,6 +336,44 @@ pub(crate) fn parse_pkginfo(s: &str) -> Result<std::collections::HashMap<String,
         }
     }
     Ok(map)
+}
+
+/// Read an archive's `.PKGINFO` and parse it into its flat key/value map.
+/// One place for the read + parse pair used across the install, repo,
+/// upgrade and revdep paths; call sites keep their own context, so a
+/// failure still names the operation that needed the metadata.
+pub(crate) fn load_pkginfo_map(
+    archive: &Path,
+) -> Result<std::collections::HashMap<String, String>> {
+    parse_pkginfo(&read_pkginfo(archive)?)
+}
+
+/// Read, parse and normalize an archive's `.PKGINFO` into solving metadata
+/// (provides / rundeps / relations). The archive's name, version and
+/// release are NOT in this struct — callers that need them use
+/// [`load_pkginfo_map`] instead.
+pub(crate) fn load_pkginfo(
+    archive: &Path,
+) -> Result<crate::domain::package::metadata::PkgMetadata> {
+    let info = load_pkginfo_map(archive)?;
+    crate::domain::package::metadata::PkgMetadata::from_pkginfo_map(&info)
+        .map_err(anyhow::Error::msg)
+}
+
+/// Read an unsigned field from a parsed `.PKGINFO` map, defaulting when the
+/// field is absent or malformed. Legacy archives only — schema-v2+ paths
+/// validate `pkgrel` and fail instead of defaulting.
+pub(crate) fn pkginfo_uint<T>(
+    info: &std::collections::HashMap<String, String>,
+    key: &str,
+    default: T,
+) -> T
+where
+    T: std::str::FromStr,
+{
+    info.get(key)
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
 }
 
 /// Read the optional `.HOOKS` entry (empty hooks when absent).

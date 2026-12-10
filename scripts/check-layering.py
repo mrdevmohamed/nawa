@@ -48,14 +48,14 @@ LEGACY_PRESENTATION_IMPORTS = {
     # undo prompts inside the compensation flow; moves behind the user
     # interaction port with the history use cases
     ("undo", "presentation"),
-    # fetch/build (incl. ecosystem source staging and slimming)/install/
-    # plugins/upgrade print progress notes and format sizes inline; those
-    # notes move out with the remaining use-case extractions. `repositories`
-    # and `fetchrun` used to be top-level modules and are now under
-    # `commands` / `build`, so their entries were removed, not renamed.
-    ("fetch", "presentation"),
-    ("build", "presentation"),
-    ("install", "presentation"),
+    # plugins/upgrade still reach presentation: plugins uses
+    # `diag::has_io_kind`, upgrade prints progress, confirms and renders
+    # the package assessment inline; those move out with the remaining
+    # use-case extractions. `repositories` and `fetchrun` used to be
+    # top-level modules and are now under `commands` / `build`, so their
+    # entries were removed, not renamed. `fetch`, `build` and `install`
+    # left the list when `diag::is_root` moved to `adapters::sys` and
+    # `humanize::format_size` to `adapters::humanize`.
     ("plugins", "presentation"),
     ("upgrade", "presentation"),
 }
@@ -65,7 +65,7 @@ LEGACY_PRESENTATION_IMPORTS = {
 # policy. These are the supported composition seams, not a folder-wide grant.
 FEATURE_BOUNDARIES = {
     # Package planning consumes the effective system profile policy.
-    ("application/features/package/plan_install.rs", "system"),
+    ("application/features/package/plan_execution.rs", "system"),
 }
 
 

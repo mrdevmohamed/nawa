@@ -241,7 +241,10 @@ pub(crate) fn ensure_identity(euid: u32, egid: u32) -> Result<()> {
         return Ok(());
     }
 
-    let _ = std::fs::write("/proc/self/setgroups", b"deny\n");
+    // Fail closed: if this write fails, setgroups stays allowed inside the
+    // sandbox. Never proceed with a half-initialised identity.
+    std::fs::write("/proc/self/setgroups", b"deny\n")
+        .context("write /proc/self/setgroups (deny setgroups in the sandbox)")?;
     let uid_line = format!("0 {euid} 1\n");
     let gid_line = format!("0 {egid} 1\n");
     std::fs::write("/proc/self/uid_map", uid_line)

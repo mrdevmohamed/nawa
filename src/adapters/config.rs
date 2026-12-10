@@ -286,12 +286,22 @@ pub(crate) fn load(ov: &Overrides) -> Result<Config> {
         sources: BTreeMap::new(),
     };
 
-    // ---- the four path keys -------------------------------------------------
+    resolve_paths(&mut cfg, ov, &layers);
+    resolve_jobs(&mut cfg, ov, &layers)?;
+    resolve_repo(&mut cfg, ov, &layers);
+    resolve_downloads(&mut cfg, ov, &layers)?;
+    resolve_install_mode(&mut cfg, ov, &layers)?;
+
+    Ok(cfg)
+}
+
+/// The four path keys, each resolved flag > env > file > default.
+fn resolve_paths(cfg: &mut Config, ov: &Overrides, layers: &[Layer]) {
     cfg.root = resolve_path(
         "root",
         ov.root.clone(),
         "NAWA_ROOT",
-        &layers,
+        layers,
         |c| c.root.clone(),
         PathBuf::from("/"),
         &mut cfg.sources,
@@ -300,7 +310,7 @@ pub(crate) fn load(ov: &Overrides) -> Result<Config> {
         "recipes",
         ov.recipes.clone(),
         "NAWA_RECIPES",
-        &layers,
+        layers,
         |c| c.recipes.clone(),
         PathBuf::from("recipes"),
         &mut cfg.sources,
@@ -309,7 +319,7 @@ pub(crate) fn load(ov: &Overrides) -> Result<Config> {
         "builddir",
         ov.builddir.clone(),
         "NAWA_BUILDDIR",
-        &layers,
+        layers,
         |c| c.builddir.clone(),
         PathBuf::from("build"),
         &mut cfg.sources,
@@ -318,26 +328,32 @@ pub(crate) fn load(ov: &Overrides) -> Result<Config> {
         "profiles",
         ov.profiles.clone(),
         "NAWA_PROFILES",
-        &layers,
+        layers,
         |c| c.profiles.clone(),
         PathBuf::from("profiles"),
         &mut cfg.sources,
     );
+}
 
-    // ---- jobs -------------------------------------------------------------
+/// `jobs`: flag > env `NAWA_JOBS` > file > unset.
+fn resolve_jobs(cfg: &mut Config, ov: &Overrides, layers: &[Layer]) -> Result<()> {
     if let Some(v) = ov.jobs {
         cfg.jobs = Some(v);
         cfg.sources.insert("jobs".into(), "flag".into());
     } else if let Some(v) = env_u32("NAWA_JOBS")? {
         cfg.jobs = Some(v);
         cfg.sources.insert("jobs".into(), "env NAWA_JOBS".into());
-    } else if let Some((v, layer)) = pick(&layers, |c| c.jobs) {
+    } else if let Some((v, layer)) = pick(layers, |c| c.jobs) {
         cfg.jobs = Some(v);
         cfg.sources
             .insert("jobs".into(), layer.path.display().to_string());
     }
 
-    // ---- repo (built-in default: DEFAULT_REPO) -------------------------------
+    Ok(())
+}
+
+/// `repo`: flag > env `NAWA_REPO` > file > built-in default.
+fn resolve_repo(cfg: &mut Config, ov: &Overrides, layers: &[Layer]) {
     if let Some(v) = ov.repo.clone() {
         cfg.repo = normalize_repo(&v);
         cfg.sources.insert("repo".into(), "flag".into());
@@ -347,13 +363,15 @@ pub(crate) fn load(ov: &Overrides) -> Result<Config> {
     {
         cfg.repo = normalize_repo(&v);
         cfg.sources.insert("repo".into(), "env NAWA_REPO".into());
-    } else if let Some((v, layer)) = pick(&layers, |c| c.repo.clone()) {
+    } else if let Some((v, layer)) = pick(layers, |c| c.repo.clone()) {
         cfg.repo = normalize_repo(&v);
         cfg.sources
             .insert("repo".into(), layer.path.display().to_string());
     }
+}
 
-    // ---- downloads (roadmap §7.2: flag > env > file > default) -----------------
+/// `downloads` (roadmap §7.2): flag > env > file > default, clamped to 1..=64.
+fn resolve_downloads(cfg: &mut Config, ov: &Overrides, layers: &[Layer]) -> Result<()> {
     let mut downloads = DEFAULT_DOWNLOADS;
     if let Some(v) = ov.downloads {
         downloads = v;
@@ -364,7 +382,7 @@ pub(crate) fn load(ov: &Overrides) -> Result<Config> {
             cfg.sources
                 .insert("downloads".into(), "env NAWA_DOWNLOADS".into());
         }
-    } else if let Some((v, layer)) = pick(&layers, |c| c.downloads) {
+    } else if let Some((v, layer)) = pick(layers, |c| c.downloads) {
         downloads = v;
         cfg.sources
             .insert("downloads".into(), layer.path.display().to_string());
@@ -374,7 +392,11 @@ pub(crate) fn load(ov: &Overrides) -> Result<Config> {
     }
     cfg.downloads = downloads.clamp(1, 64);
 
-    // ---- install_mode (default: auto) -----------------------------------------
+    Ok(())
+}
+
+/// `install_mode`: flag > env `NAWA_INSTALL_MODE` > file > auto.
+fn resolve_install_mode(cfg: &mut Config, ov: &Overrides, layers: &[Layer]) -> Result<()> {
     if let Some(m) = ov.install_mode {
         cfg.install_mode = m;
         cfg.sources.insert("install_mode".into(), "flag".into());
@@ -385,14 +407,13 @@ pub(crate) fn load(ov: &Overrides) -> Result<Config> {
         cfg.install_mode = InstallMode::parse(&v).context("bad NAWA_INSTALL_MODE")?;
         cfg.sources
             .insert("install_mode".into(), "env NAWA_INSTALL_MODE".into());
-    } else if let Some((v, layer)) = pick(&layers, |c| c.install_mode.clone()) {
+    } else if let Some((v, layer)) = pick(layers, |c| c.install_mode.clone()) {
         cfg.install_mode = InstallMode::parse(&v)
             .with_context(|| format!("bad install_mode in {}", layer.path.display()))?;
         cfg.sources
             .insert("install_mode".into(), layer.path.display().to_string());
     }
-
-    Ok(cfg)
+    Ok(())
 }
 
 fn env_path(key: &str) -> Option<PathBuf> {

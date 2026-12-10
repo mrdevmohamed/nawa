@@ -63,7 +63,7 @@ pub(crate) fn probe(op: &str) -> Result<bool> {
             let dst = t.join("self").to_string_lossy().into_owned();
             let r = mounts::mbind(&src, &dst, false)
                 .and_then(|_| mounts::remount_ro(&dst, &probe_spec(""), "probe"));
-            let _ = std::fs::remove_dir_all(&t);
+            crate::adapters::pathutil::remove_dir_quietly(&t);
             r.is_ok()
         }
         "proc" | "pivot" => {
@@ -114,7 +114,7 @@ pub(crate) fn probe(op: &str) -> Result<bool> {
                 return Ok(false);
             }
             let t = std::env::temp_dir().join(format!("nawa-probe-ovl-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&t);
+            crate::adapters::pathutil::remove_dir_quietly(&t);
             let (l1, l2) = (t.join("l1"), t.join("l2"));
             let ok = std::fs::create_dir_all(l1.join("a")).is_ok()
                 && std::fs::create_dir_all(&l2).is_ok()
@@ -129,7 +129,7 @@ pub(crate) fn probe(op: &str) -> Result<bool> {
                 .is_ok()
                 && t.join("merged/a/one").is_file()
                 && t.join("merged/two").is_file();
-            let _ = std::fs::remove_dir_all(&t);
+            crate::adapters::pathutil::remove_dir_quietly(&t);
             ok
         }
         other => bail!("unknown probe `{other}`"),

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 /// A fresh, empty temp directory unique per tag + process.
 pub(crate) fn tmpdir(tag: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("nawa-test-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
+    crate::adapters::pathutil::remove_dir_quietly(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
 }

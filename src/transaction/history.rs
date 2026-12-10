@@ -74,7 +74,6 @@ pub(crate) enum StepAction {
 
 impl StepAction {
     /// Stable serialization of the step action.
-    #[allow(dead_code)]
     pub fn as_str(self) -> &'static str {
         match self {
             StepAction::Install => "install",
@@ -100,27 +99,6 @@ pub(crate) enum StepStatus {
     /// Committed, but the package hook failed afterwards. The package files
     /// were NOT rolled back — record that honestly.
     CommittedHookFailed,
-}
-
-impl StepStatus {
-    /// Stable serialization of the step status.
-    #[allow(dead_code)]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            StepStatus::Committed => "committed",
-            StepStatus::Skipped => "skipped",
-            StepStatus::Failed => "failed",
-            StepStatus::CommittedHookFailed => "committed-hook-failed",
-        }
-    }
-
-    #[allow(dead_code)]
-    pub fn committed(self) -> bool {
-        matches!(
-            self,
-            StepStatus::Committed | StepStatus::CommittedHookFailed
-        )
-    }
 }
 
 /// Snapshot of one package's identity at a point in time.
@@ -272,19 +250,19 @@ impl TransactionRecord {
         }
         parse_status(&self.status)?;
         for c in &self.package_changes {
-            db::check_name(&c.name)?;
+            db::validate_name(&c.name)?;
             if let Some(b) = &c.before {
-                check_state(self.id, &c.name, "before", b)?;
+                validate_state(self.id, &c.name, "before", b)?;
             }
             if let Some(a) = &c.after {
-                check_state(self.id, &c.name, "after", a)?;
+                validate_state(self.id, &c.name, "after", a)?;
             }
             if !a_artifact_ok(c.before.as_ref()) || !a_artifact_ok(c.after.as_ref()) {
                 bail!("transaction {} has an invalid artifact reference", self.id);
             }
         }
         for g in &self.groups {
-            crate::groups::check_group_id(g)?;
+            crate::groups::validate_group_id(g)?;
         }
         Ok(())
     }
@@ -300,7 +278,7 @@ impl TransactionRecord {
     }
 }
 
-fn check_state(id: u64, name: &str, kind: &str, state: &PackageState) -> Result<()> {
+fn validate_state(id: u64, name: &str, kind: &str, state: &PackageState) -> Result<()> {
     if let Some(v) = &state.version {
         if !v.is_empty() && !db::valid_version(v) {
             bail!("transaction {id} has an invalid {kind}-version for {name}");
@@ -518,6 +496,16 @@ pub(crate) fn load_record(root: &Path, id: u64) -> Result<TransactionRecord> {
     }
     let raw = std::fs::read_to_string(&path).with_context(|| format!("read transaction {id}"))?;
     TransactionRecord::from_toml(&raw).with_context(|| format!("transaction {id} is corrupt"))
+}
+
+/// Load one record by id, returning `Ok(None)` when no record exists yet.
+/// A present-but-unreadable record is an error, not a missing record:
+/// crash recovery must not mistake a corrupt record for "nothing happened".
+pub(crate) fn load_record_opt(root: &Path, id: u64) -> Result<Option<TransactionRecord>> {
+    if !transaction_path(root, id).exists() {
+        return Ok(None);
+    }
+    load_record(root, id).map(Some)
 }
 
 /// List every record, oldest first (by numeric id, not by filename alone).

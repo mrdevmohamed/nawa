@@ -38,7 +38,7 @@ pub(crate) fn cmd_group_list(ctx: &Ctx) -> Result<()> {
 }
 
 pub(crate) fn cmd_group_info(ctx: &Ctx, id: &str) -> Result<()> {
-    groups::check_group_id(id)?;
+    groups::validate_group_id(id)?;
     let Some(g) = groups::membership::load(&ctx.root, id)? else {
         bail!("group {id} is not installed (install it with `nawa group install {id}`)");
     };
@@ -68,7 +68,7 @@ pub(crate) fn cmd_group_install(
     flags: &PlanFlags,
     with_optional: bool,
 ) -> Result<()> {
-    groups::check_group_id(id)?;
+    groups::validate_group_id(id)?;
     let repo_url = ctx
         .repo
         .as_deref()
@@ -156,7 +156,7 @@ pub(crate) fn cmd_group_install(
 }
 
 pub(crate) fn cmd_group_remove(ctx: &Ctx, id: &str, yes: bool) -> Result<()> {
-    groups::check_group_id(id)?;
+    groups::validate_group_id(id)?;
     let Some(record) = groups::membership::load(&ctx.root, id)? else {
         bail!("group {id} is not installed");
     };
@@ -232,7 +232,7 @@ pub(crate) fn cmd_group_remove(ctx: &Ctx, id: &str, yes: bool) -> Result<()> {
                 install::FileJournalId::for_step(recorder.tx(), step_no),
             )
         };
-        let result = install::remove_with_linked(package, &ctx.root, false, file_journal);
+        let result = install::remove_package_with_linked(package, &ctx.root, false, file_journal);
         {
             let mut recorder = op.recorder();
             install::record_remove_outcome(
@@ -260,7 +260,7 @@ pub(crate) fn cmd_group_remove(ctx: &Ctx, id: &str, yes: bool) -> Result<()> {
             // Persist history first. A retry can safely clean up membership if
             // interruption happens between the two durable operations.
             op.finish(None)?;
-            groups::membership::remove(&ctx.root, id)?;
+            groups::membership::remove_membership(&ctx.root, id)?;
             crate::nawa_info!("group {id} removed ({} package(s))", candidates.len());
             Ok(())
         }

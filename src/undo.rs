@@ -21,6 +21,8 @@ pub(crate) enum UndoAction {
     /// The transaction removed it: reinstall the recorded artifact.
     Reinstall { digest: String },
     /// The step never committed: nothing to compensate.
+    // No plan step constructs this today (a no-op step is simply absent);
+    // kept so the action set stays complete for a plan that records one.
     #[allow(dead_code)]
     Nothing,
 }
@@ -34,6 +36,8 @@ pub(crate) struct UndoStep {
     pub before: Option<PackageState>,
     /// The after-state recorded by the original transaction (what undo
     /// expects to find on disk right now).
+    // Recorded for the history entry; the conflict check reads the
+    // history record's after-state, never this snapshot.
     #[allow(dead_code)]
     pub after: Option<PackageState>,
     /// Reason to restore (from the before-state).
@@ -255,11 +259,14 @@ fn order_steps(db: &crate::adapters::db::Db, steps: Vec<UndoStep>) -> Result<Vec
 /// Each step rechecks its preconditions under the exclusive db lock right
 /// before mutating. Returns the per-step outcomes for the history record.
 pub(crate) struct AppliedStep {
-    #[allow(dead_code)]
     pub package: String,
+    // Recorded for the history entry; callers only check `committed`
+    // (and `package` for the failure list).
     #[allow(dead_code)]
     pub action: StepAction,
     pub committed: bool,
+    // Recorded for the history entry; the failure message is reported
+    // from the local at the call site, never read back from this field.
     #[allow(dead_code)]
     pub failure: Option<String>,
 }
@@ -316,9 +323,12 @@ pub(crate) fn apply_undo(
                 if !dependents.is_empty() && !force {
                     status = false;
                     failure = Some(format!("still required by {}", dependents.join(", ")));
-                } else if let Err(error) =
-                    crate::install::remove_with_linked(&step.package, root, force, file_journal)
-                {
+                } else if let Err(error) = crate::install::remove_package_with_linked(
+                    &step.package,
+                    root,
+                    force,
+                    file_journal,
+                ) {
                     failure = Some(format!("{error:#}"));
                     if before_entry.is_some() && db.entry(&step.package)?.is_none() {
                         status = true;
@@ -406,11 +416,18 @@ fn restore_object(
             crate::install::install_archive_from_index_proof(
                 object,
                 root,
-                false,
-                digest,
-                reason,
-                None,
-                file_journal,
+                crate::install::InstallOpts {
+                    force: false,
+                    allow_unsigned: false,
+                    key: None,
+                    reason,
+                    pinned_sha: None,
+                    file_journal,
+                },
+                crate::install::IndexProofOpts {
+                    expected_sha256: digest,
+                    proof: None,
+                },
             )?;
             Ok(())
         }
@@ -696,7 +713,9 @@ mod tests {
         crate::transaction::history::write_record(&root, &original).unwrap();
 
         // Simulate a first undo that removed curl and then failed before zlib.
-        crate::adapters::db::Db::new(&root).remove("curl").unwrap();
+        crate::adapters::db::Db::new(&root)
+            .remove_record("curl")
+            .unwrap();
         crate::transaction::history::write_record(
             &root,
             &crate::transaction::history::TransactionRecord {
@@ -818,7 +837,7 @@ mod tests {
         .unwrap();
         let before = Db::new(&root).entry("demo").unwrap().unwrap();
         assert_eq!(before.reason, "dependency");
-        crate::install::remove_with("demo", &root, false).unwrap();
+        crate::install::remove_package_with("demo", &root, false).unwrap();
 
         let original = crate::transaction::history::TransactionRecord {
             schema: SCHEMA_VERSION,

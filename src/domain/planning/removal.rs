@@ -82,11 +82,7 @@ pub(crate) fn orphans(
     }
     installed
         .iter()
-        .filter(|e| {
-            e.is_dependency
-                && !keep.contains(&e.name)
-                && !is_protected_package(&e.name)
-        })
+        .filter(|e| e.is_dependency && !keep.contains(&e.name) && !is_protected_package(&e.name))
         .map(|e| e.name.clone())
         .collect()
 }

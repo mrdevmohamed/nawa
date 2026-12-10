@@ -316,7 +316,7 @@ pub(crate) fn ensure_cargo_entry(r: &FetchRun, plan: &CargoPlan, key: &str) -> R
         std::process::id(),
         crate::adapters::unique::next()
     ));
-    let _ = std::fs::remove_dir_all(&temp);
+    crate::adapters::pathutil::remove_dir_quietly(&temp);
     std::fs::create_dir_all(&temp).with_context(|| format!("create {}", temp.display()))?;
     std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o777))?;
 
@@ -355,7 +355,7 @@ pub(crate) fn isolated_cargo_cwd() -> Result<PathBuf> {
         for name in [".cargo/config.toml", ".cargo/config"] {
             let candidate = parent.join(name);
             if candidate.is_file() {
-                let _ = std::fs::remove_dir_all(&cwd);
+                crate::adapters::pathutil::remove_dir_quietly(&cwd);
                 bail!(
                     "Cargo fetch cannot run hermetically: ambient config {} would be discovered from its working directory; remove it or use a clean system temp root (fetch-phase.md §8)",
                     candidate.display()
@@ -442,7 +442,7 @@ pub(crate) fn run_populate_cargo(r: &FetchRun, plan: &CargoPlan, temp: &Path) ->
         }
         Ok(())
     })();
-    let _ = std::fs::remove_dir_all(&cwd_host);
+    crate::adapters::pathutil::remove_dir_quietly(&cwd_host);
     result
 }
 
@@ -513,7 +513,7 @@ pub(crate) fn cargo_version_query(r: &FetchRun, _plan: &CargoPlan) -> Result<Str
         }
         Ok(version)
     })();
-    let _ = std::fs::remove_dir_all(&cwd_host);
+    crate::adapters::pathutil::remove_dir_quietly(&cwd_host);
     result
 }
 

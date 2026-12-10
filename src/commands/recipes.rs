@@ -18,9 +18,9 @@
 //! hard counterparts are the parse/stage-time rules of §14A/§14C, which
 //! fail the build). The checks that need the downloaded source are §14C
 //! and are not repeated here.
+use crate::adapters::humanize;
 use crate::application::context::Ctx;
 use crate::cli::RecipeCmd;
-use crate::presentation::humanize;
 use crate::recipe;
 
 use anyhow::{bail, Result};

@@ -53,11 +53,11 @@ pub(crate) use extract::SourceFormat;
 pub(crate) use extract::{
     detect_source_format, extract_source_archive, extract_source_archive_stripped,
 };
+pub(crate) use http::{download, download_opt, offline, set_offline};
 #[cfg(test)]
 pub(crate) use http::{
-    check_offline, is_retryable, progress_label, progress_line, redirect_target,
+    is_retryable, progress_label, progress_line, redirect_target, validate_offline,
 };
-pub(crate) use http::{download, download_opt, offline, set_offline};
 pub(crate) use local::copy_local;
 pub(crate) use snapshot::snapshot_file;
 
@@ -376,7 +376,7 @@ mod tests {
 
     #[test]
     fn offline_gate_message_names_the_way_out() {
-        let e = check_offline("https://mirror.example/x.tar.gz", true).unwrap_err();
+        let e = validate_offline("https://mirror.example/x.tar.gz", true).unwrap_err();
         let msg = e.to_string();
         assert!(msg.contains("offline"), "{msg}");
         assert!(msg.contains("https://mirror.example/x.tar.gz"), "{msg}");
@@ -385,7 +385,7 @@ mod tests {
             "names the populate command: {msg}"
         );
         // without the flag nothing is refused
-        check_offline("https://mirror.example/x.tar.gz", false).unwrap();
+        validate_offline("https://mirror.example/x.tar.gz", false).unwrap();
     }
 
     #[test]

@@ -101,7 +101,7 @@ fn describe_state(name: &str, state: &PackageState) -> String {
 /// version. Must be called while no other nawa process can mutate the root
 /// (the caller holds the exclusive database lock).
 pub(crate) fn resolve_previous(root: &Path, name: &str) -> Result<Option<PreviousVersion>> {
-    crate::adapters::db::check_name(name)?;
+    crate::adapters::db::validate_name(name)?;
     let current = Db::new(root).entry(name)?;
     let desc_path = root.join("var/lib/nawa/undo").join(name).join("desc");
     let legacy = read_legacy(&desc_path)?;

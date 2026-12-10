@@ -2,6 +2,6 @@
 
 pub(crate) mod apply_transaction;
 pub(crate) mod plan;
-pub(crate) mod plan_install;
+pub(crate) mod plan_execution;
 pub(crate) mod query;
 pub(crate) mod revdep;

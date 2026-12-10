@@ -28,7 +28,10 @@ pub(crate) fn create_index_with(
 /// Build a repository index. Version 1 remains the compatibility default;
 /// v2 uses signed-index hashes with base-URL archive lookup, while v3 adds
 /// authenticated per-archive HTTPS locations for distributed storage.
-#[allow(dead_code)] // compatibility entry point; production CLI uses the groups-aware variant
+///
+/// Test-only: production index creation goes through
+/// [`create_index_with_locations_and_groups`] via `commands::signing`.
+#[cfg(test)]
 pub(crate) fn create_index_with_version(
     dir: &Path,
     out: &Path,
@@ -39,7 +42,10 @@ pub(crate) fn create_index_with_version(
 }
 
 /// Build an index using a publisher-generated archive location manifest.
-#[allow(dead_code)] // compatibility entry point; production CLI uses the groups-aware variant
+///
+/// Test-only: production index creation goes through
+/// [`create_index_with_locations_and_groups`] via `commands::signing`.
+#[cfg(test)]
 pub(crate) fn create_index_with_locations(
     dir: &Path,
     out: &Path,
@@ -106,8 +112,7 @@ pub(crate) fn create_index_with_locations_and_groups(
     entries.sort();
 
     for path in entries {
-        let raw = archive::read_pkginfo(&path)?;
-        let info = archive::parse_pkginfo(&raw)?;
+        let info = archive::load_pkginfo_map(&path)?;
         let name = info.get("pkgname").cloned().unwrap_or_default();
         let version = info.get("pkgver").cloned().unwrap_or_default();
         let rel: u32 = if index_version >= INDEX_SCHEMA_V2 {
@@ -126,14 +131,14 @@ pub(crate) fn create_index_with_locations_and_groups(
             }
             parsed
         } else {
-            info.get("pkgrel").and_then(|v| v.parse().ok()).unwrap_or(1)
+            archive::pkginfo_uint(&info, "pkgrel", 1)
         };
         let arch = info.get("arch").cloned().unwrap_or_default();
         let sha256 = crate::fetch::sha256_of_file(&path)?;
         let size = std::fs::metadata(&path)
             .with_context(|| format!("stat package archive {}", path.display()))?
             .len();
-        let installed_size: u64 = info.get("size").and_then(|v| v.parse().ok()).unwrap_or(0);
+        let installed_size: u64 = archive::pkginfo_uint(&info, "size", 0);
         // B3 chain §7 publication rule: v4 duplicates the archive's metadata
         // in the signed index. An archive with no `provides` line has unknown
         // capabilities; writing `provides = []` would fabricate an
@@ -172,7 +177,11 @@ pub(crate) fn create_index_with_locations_and_groups(
             bail!("{} has unknown package relations; rebuild with an explicit [relations] declaration before publishing schema-v5", path.display());
         }
         crate::nawa_success!("index -> {}-{}-{}", name, version, rel);
-        let file = path.file_name().unwrap().to_string_lossy().to_string();
+        let file = path
+            .file_name()
+            .ok_or_else(|| anyhow::anyhow!("archive path {} has no file name", path.display()))?
+            .to_string_lossy()
+            .to_string();
         let download_url = locations
             .as_ref()
             .and_then(|loc| loc.package_urls.get(&file).cloned());

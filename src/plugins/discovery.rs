@@ -77,7 +77,6 @@ pub(crate) struct Discovered {
 pub(crate) fn discover(root_user: bool) -> Result<Vec<Discovered>> {
     let mut out: Vec<Discovered> = Vec::new();
     let mut seen_ids: BTreeMap<String, PathBuf> = BTreeMap::new();
-    let env = env_dirs();
     for dir in all_dirs() {
         let approved_for_root = system_dirs().contains(&dir);
         if root_user && !approved_for_root && !secure_admin_config(&dir) {
@@ -85,12 +84,8 @@ pub(crate) fn discover(root_user: bool) -> Result<Vec<Discovered>> {
             // because it is discoverable (roadmap §6.3)
             continue;
         }
-        let rd = match std::fs::read_dir(&dir) {
-            Ok(rd) => rd,
-            Err(_) => continue,
-        };
-        let mut entries: Vec<PathBuf> = rd
-            .filter_map(|e| e.ok())
+        let mut entries: Vec<PathBuf> = crate::adapters::fswalk::read_dir_ok(&dir)
+            .into_iter()
             .map(|e| e.path())
             .filter(|p| p.join(MANIFEST_NAME).is_file())
             .collect();
@@ -141,7 +136,6 @@ pub(crate) fn discover(root_user: bool) -> Result<Vec<Discovered>> {
             }
         }
     }
-    let _ = &env;
     Ok(out)
 }
 
@@ -367,7 +361,7 @@ mod tests {
         // Root discovery correctly rejects fixtures under world-writable
         // /tmp. Put root-run tests under /root so they exercise the privileged
         // path without weakening the production directory policy.
-        let base = if crate::presentation::diag::is_root() {
+        let base = if crate::adapters::sys::is_root() {
             PathBuf::from("/root")
         } else {
             std::env::temp_dir()

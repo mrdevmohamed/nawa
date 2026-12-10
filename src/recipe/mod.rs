@@ -310,17 +310,17 @@ mod tests {
         let mut rec: Recipe = toml::from_str(SAMPLE).unwrap();
         rec.raw = SAMPLE.to_string();
         rec.raw.push_str("\ncompile = \"cd %{srcroot}/patches\"");
-        let err = rec.check_schema_placeholders().unwrap_err().to_string();
+        let err = rec.validate_schema_placeholders().unwrap_err().to_string();
         assert!(err.contains("%{srcroot}"), "got: {err}");
         // the environment name is caught the same way, in any field
         let mut rec: Recipe = toml::from_str(SAMPLE).unwrap();
         rec.raw = "install = \"ls $NAWA_SRCROOT\"".to_string();
-        let err = rec.check_schema_placeholders().unwrap_err().to_string();
+        let err = rec.validate_schema_placeholders().unwrap_err().to_string();
         assert!(err.contains("NAWA_SRCROOT"), "got: {err}");
         // ...and a new-schema recipe passes
         let mut rec: Recipe = toml::from_str(NEW_SCHEMA).unwrap();
         rec.raw = NEW_SCHEMA.to_string();
-        rec.check_schema_placeholders().unwrap();
+        rec.validate_schema_placeholders().unwrap();
     }
 
     // ---- new-schema [[package.sources]] (fetch-phase.md §4.2) ---------------
@@ -645,7 +645,7 @@ mod tests {
         let mut rec: Recipe = toml::from_str(&no_epoch).unwrap();
         rec.raw = no_epoch.to_string();
         rec.raw.push_str("\nconfigure = \"ls %{srcroot}\"");
-        let err = rec.check_schema_placeholders().unwrap_err().to_string();
+        let err = rec.validate_schema_placeholders().unwrap_err().to_string();
         assert!(err.contains("%{srcroot}"), "got: {err}");
     }
 
@@ -672,14 +672,14 @@ mod tests {
         let mut rec: Recipe = toml::from_str(NEW_SCHEMA).unwrap();
         rec.raw = NEW_SCHEMA.to_string();
         rec.raw.push_str("\nconfigure = \"cp %{assetsdir}/conf .\"");
-        let err = rec.check_schema_placeholders().unwrap_err().to_string();
+        let err = rec.validate_schema_placeholders().unwrap_err().to_string();
         assert!(err.contains("%{assetsdir}"), "got: {err}");
         // the env name, same refusal
         rec.raw = "install = \"ls $NAWA_ASSETSDIR\"".to_string();
         let rec: Recipe = toml::from_str(NEW_SCHEMA).unwrap();
         let mut rec = rec;
         rec.raw = format!("{}install = \"ls $NAWA_ASSETSDIR\"", "\n");
-        let err = rec.check_schema_placeholders().unwrap_err().to_string();
+        let err = rec.validate_schema_placeholders().unwrap_err().to_string();
         assert!(err.contains("NAWA_ASSETSDIR"), "got: {err}");
         // assets but no sources: %{srcroot} is refused (see above) and the
         // combined recipe passes
@@ -690,7 +690,7 @@ mod tests {
     "#;
         let mut rec: Recipe = toml::from_str(&both).unwrap();
         rec.raw = both.to_string();
-        rec.check_schema_placeholders().unwrap();
+        rec.validate_schema_placeholders().unwrap();
     }
 
     #[test]

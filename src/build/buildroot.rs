@@ -45,7 +45,7 @@ pub(super) fn assemble_build_root(
             members.join(" ")
         );
         let root_dir = work.join("buildroot");
-        let _ = std::fs::remove_dir_all(&root_dir);
+        crate::adapters::pathutil::remove_dir_quietly(&root_dir);
 
         // Phase 5 (§5.3 v2): assemble from cached layers + one overlayfs
         // mount when the kernel allows overlayfs in a user namespace; fall
@@ -184,7 +184,6 @@ pub(super) fn build_env(
     sde: u64,
     fetch_env: &[(String, String)],
 ) -> (Vec<(String, String)>, &'static str) {
-    let _ = rec; // kept for symmetry with the other phases
     let (env_vars, env_prefix) = if opts.isolation >= Isolation::Env {
         let home = if sandboxed {
             format!("{}/home", sandbox_base.trim_end_matches('/'))
@@ -194,7 +193,7 @@ pub(super) fn build_env(
         // §4.3/§5.3: the new names follow the *tables*, not the staging
         // structs — an assets-only recipe stages `staged` (an empty
         // workspace) but must NOT gain NAWA_SRCROOT, exactly as
-        // `check_schema_placeholders` refuses it in raw bytes
+        // `validate_schema_placeholders` refuses it in raw bytes
         let has_sources = !rec.package.sources.is_empty();
         let spec_srcroot = has_sources.then(|| view.srcroot.clone());
         let spec_assetsdir = has_assets.then(|| view.assets.clone());

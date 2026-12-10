@@ -13,7 +13,7 @@ pub(crate) fn copy_local(src: &Path, dest: &Path) -> Result<()> {
         return Ok(());
     }
     std::fs::create_dir_all(dest).with_context(|| format!("create {}", dest.display()))?;
-    let as_root = crate::presentation::diag::is_root();
+    let as_root = crate::adapters::sys::is_root();
     let mut seen: HashMap<(u64, u64), PathBuf> = HashMap::new(); // (dev, ino) -> first copy
     let mut dir_times: Vec<(PathBuf, PathBuf)> = Vec::new();
     for entry in walkdir::WalkDir::new(src).follow_links(false) {
@@ -30,7 +30,7 @@ pub(crate) fn copy_local(src: &Path, dest: &Path) -> Result<()> {
             dir_times.push((e.path().to_path_buf(), dst));
         } else if ft.is_symlink() {
             let target = std::fs::read_link(e.path())?;
-            let _ = std::fs::remove_file(&dst);
+            crate::adapters::pathutil::remove_file_quietly(&dst);
             std::os::unix::fs::symlink(&target, &dst)
                 .with_context(|| format!("symlink {} -> {}", dst.display(), target.display()))?;
             copy_file_times(e.path(), &dst)?;
@@ -38,7 +38,7 @@ pub(crate) fn copy_local(src: &Path, dest: &Path) -> Result<()> {
             let key = (md.dev(), md.ino());
             match seen.get(&key) {
                 Some(first) => {
-                    let _ = std::fs::remove_file(&dst);
+                    crate::adapters::pathutil::remove_file_quietly(&dst);
                     std::fs::hard_link(first, &dst).with_context(|| {
                         format!("hard link {} -> {}", first.display(), dst.display())
                     })?;

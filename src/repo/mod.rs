@@ -12,8 +12,8 @@ pub(crate) use create::{
     create_index, create_index_with, create_index_with_locations, create_index_with_version,
 };
 pub(crate) use model::{
-    Index, RepoEntry, ARCHIVE_LOCATION_PER_PACKAGE_URL, INDEX_SCHEMA_V2, INDEX_SCHEMA_V3,
-    INDEX_SCHEMA_V5, RECIPES_SUFFIX,
+    Index, RecipesEntry, RepoEntry, ARCHIVE_LOCATION_PER_PACKAGE_URL, INDEX_SCHEMA_V2,
+    INDEX_SCHEMA_V3, INDEX_SCHEMA_V5, RECIPES_SUFFIX,
 };
 #[cfg(test)]
 pub(crate) use model::{

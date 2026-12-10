@@ -171,7 +171,7 @@ pub(crate) fn ensure_go_entry(r: &FetchRun, plan: &GoPlan, key: &str) -> Result<
         std::process::id(),
         crate::adapters::unique::next()
     ));
-    let _ = std::fs::remove_dir_all(&temp);
+    crate::adapters::pathutil::remove_dir_quietly(&temp);
     std::fs::create_dir_all(&temp).with_context(|| format!("create {}", temp.display()))?;
     std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o777))?;
 

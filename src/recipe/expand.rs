@@ -48,7 +48,7 @@ impl Recipe {
     /// bytes, so build sections *and* hooks are covered; a test that wants
     /// to check the environment names must spell them through shell string
     /// concatenation, or it trips this scan itself.
-    pub fn check_schema_placeholders(&self) -> Result<()> {
+    pub fn validate_schema_placeholders(&self) -> Result<()> {
         let enabled = [
             ("%{srcroot}", !self.package.sources.is_empty()),
             ("NAWA_SRCROOT", !self.package.sources.is_empty()),

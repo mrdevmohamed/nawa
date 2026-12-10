@@ -96,7 +96,7 @@ pub(crate) struct StagedObject {
 impl Drop for StagedObject {
     fn drop(&mut self) {
         // an unpublished temporary file is garbage; never a published object
-        let _ = std::fs::remove_file(&self.tmp);
+        crate::adapters::pathutil::remove_file_quietly(&self.tmp);
     }
 }
 
@@ -195,7 +195,7 @@ impl StagedObject {
                 // the store takes over: make it world-readable like the rest
                 // of the package cache, then remove the staging link
                 if let Err(e) = set_readonly(&dest) {
-                    let _ = std::fs::remove_file(&dest);
+                    crate::adapters::pathutil::remove_file_quietly(&dest);
                     return Err(e);
                 }
                 std::fs::remove_file(&tmp)
@@ -296,15 +296,6 @@ pub(crate) enum Authentication {
 }
 
 impl Authentication {
-    /// True when the artifact carries cryptographic publisher proof.
-    #[allow(dead_code)] // used by history/undo reporting in later phases
-    pub fn is_authenticated(self) -> bool {
-        matches!(
-            self,
-            Authentication::SignedIndex | Authentication::DetachedSignature
-        )
-    }
-
     pub fn as_str(self) -> &'static str {
         match self {
             Authentication::SignedIndex => "signed-index",
@@ -407,11 +398,6 @@ pub(crate) struct SignatureProof {
 }
 
 impl Provenance {
-    #[allow(dead_code)] // used by history/undo reporting in later phases
-    pub fn auth(&self) -> Result<Authentication> {
-        Authentication::parse(&self.authentication)
-    }
-
     pub fn new(auth: Authentication, digest: &str, size: u64) -> Self {
         Provenance {
             schema: 1,
@@ -498,7 +484,7 @@ pub(crate) fn save_provenance(root: &Path, prov: &Provenance) -> Result<()> {
         Ok(())
     })();
     if write.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+        crate::adapters::pathutil::remove_file_quietly(&tmp);
     }
     write
 }
@@ -736,8 +722,7 @@ mod tests {
         });
         let raw = prov.to_toml().unwrap();
         let back = Provenance::from_toml(&raw).unwrap();
-        assert_eq!(back.auth().unwrap(), Authentication::SignedIndex);
-        assert!(back.auth().unwrap().is_authenticated());
+        assert_eq!(back.authentication, Authentication::SignedIndex.as_str());
         assert_eq!(back.repository.unwrap().id, "faseela");
 
         // unsupported schema is rejected
@@ -748,7 +733,10 @@ mod tests {
         assert!(Provenance::from_toml(&bad).is_err());
 
         let unsigned = Provenance::new(Authentication::UnsignedBootstrap, &"b".repeat(64), 1);
-        assert!(!unsigned.auth().unwrap().is_authenticated());
+        assert_eq!(
+            unsigned.authentication,
+            Authentication::UnsignedBootstrap.as_str()
+        );
     }
 
     #[test]

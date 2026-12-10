@@ -2,6 +2,7 @@
 
 use crate::adapters::config::InstallMode;
 use crate::adapters::db;
+use crate::adapters::humanize::format_size;
 use crate::adapters::lock;
 use crate::adapters::pathutil::is_archive_arg;
 use crate::application::context::Ctx;
@@ -9,7 +10,7 @@ use crate::application::features::package::apply_transaction::{
     apply_transaction, archive_name_of, Applied, ApplyRequest,
 };
 use crate::application::features::package::plan;
-use crate::application::features::package::plan_install;
+use crate::application::features::package::plan_execution;
 use crate::application::features::package::revdep;
 use crate::application::features::system::profile as sys_profile;
 use crate::application::ports::user_interaction::{PlanView, UserInteraction};
@@ -25,7 +26,6 @@ use crate::presentation::color::Stream;
 use crate::presentation::confirm;
 use crate::presentation::humanize::format_date;
 use crate::presentation::humanize::format_duration;
-use crate::presentation::humanize::format_size;
 use crate::suggest;
 use crate::transaction;
 use anyhow::{bail, Result};
@@ -128,7 +128,7 @@ pub(crate) fn cmd_install_with_why(
     // where packages come from: flag > install_mode (env / nawa.toml / default)
     let mode = mode.unwrap_or(ctx.install_mode);
     let repo_url = repo.or_else(|| ctx.repo.clone());
-    let (sourcing, sourcing_notes) = plan_install::open_sourcing(
+    let (sourcing, sourcing_notes) = plan_execution::open_sourcing(
         ctx,
         mode,
         repo_url.as_deref(),
@@ -143,7 +143,7 @@ pub(crate) fn cmd_install_with_why(
     // The notices print even when planning fails, exactly as the inline
     // version printed them before the planner bailed.
     let mut notices = Vec::new();
-    let planned = plan_install::plan(
+    let planned = plan_execution::plan(
         &remaining_targets,
         &known,
         &installed,
@@ -244,7 +244,7 @@ pub(crate) fn cmd_install_with_why(
 /// Render a use-case notice through the standard status macros. The method
 /// lives in the presentation layer (`commands`) on purpose: the application
 /// layer *returns* notices, it never prints them.
-impl crate::application::features::package::plan_install::Notice {
+impl crate::application::features::package::plan_execution::Notice {
     pub(crate) fn emit(&self) {
         match self {
             Self::Note(text) => crate::nawa_note!("{}", text),
@@ -364,7 +364,7 @@ pub(crate) fn installed_map(ctx: &Ctx) -> Result<std::collections::HashMap<Strin
 pub(crate) fn cmd_outdated(ctx: &Ctx) -> Result<()> {
     let known = ctx.load_all()?;
     let installed = db::Db::new(&ctx.root).installed()?;
-    let list = plan::outdated(&installed, &known);
+    let list = plan::outdated(&installed, &known)?;
     if list.is_empty() {
         crate::nawa_info!("everything is up to date ({} installed)", installed.len());
         return Ok(());
@@ -411,7 +411,7 @@ pub(crate) fn cmd_update(
         }
     }
     let list: Vec<db::Entry> = installed.values().cloned().collect();
-    let mut targets: Vec<String> = plan::outdated(&list, &known)
+    let mut targets: Vec<String> = plan::outdated(&list, &known)?
         .into_iter()
         .map(|(e, _)| e.name.clone())
         .filter(|n| names.is_empty() || names.contains(n))
@@ -422,7 +422,7 @@ pub(crate) fn cmd_update(
         return Ok(());
     }
     let repo_url = repo.or_else(|| ctx.repo.clone());
-    let (sourcing, sourcing_notes) = plan_install::open_sourcing(
+    let (sourcing, sourcing_notes) = plan_execution::open_sourcing(
         ctx,
         mode,
         repo_url.as_deref(),
@@ -455,7 +455,7 @@ pub(crate) fn cmd_update(
     }
 
     let mut notices = Vec::new();
-    let planned = plan_install::plan(
+    let planned = plan_execution::plan(
         &targets,
         &known,
         &installed,
@@ -471,7 +471,7 @@ pub(crate) fn cmd_update(
     let outcome = planned?;
     let plan = outcome.plan;
     let extras = outcome.extras;
-    if let Some(note) = plan_install::provider_note(&plan) {
+    if let Some(note) = plan_execution::provider_note(&plan) {
         note.emit();
     }
     if plan.items.is_empty() && extras.is_empty() {
@@ -605,7 +605,7 @@ pub(crate) fn cmd_autoremove(ctx: &Ctx, dry_run: bool, yes: bool, build_deps: bo
             "",
         )?;
         let file_journal = install::FileJournalId::for_step(recorder.tx(), step_no);
-        let result = install::remove_with_linked(n, &ctx.root, false, file_journal);
+        let result = install::remove_package_with_linked(n, &ctx.root, false, file_journal);
         install::record_remove_outcome(
             &mut recorder,
             &ctx.root,
@@ -643,13 +643,10 @@ pub(crate) fn install_archive_file(
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| file.display().to_string());
-        let names: Vec<String> = std::fs::read_dir(dir)
-            .map(|rd| {
-                rd.filter_map(|e| e.ok())
-                    .map(|e| e.file_name().to_string_lossy().to_string())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let names: Vec<String> = crate::adapters::fswalk::read_dir_ok(dir)
+            .into_iter()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
         bail!(
             "archive not found: {}{}",
             file.display(),
@@ -789,7 +786,7 @@ pub(crate) fn cmd_remove(ctx: &Ctx, name: &str, force: bool, yes: bool) -> Resul
             .unwrap_or(""),
     )?;
     let file_journal = install::FileJournalId::for_step(recorder.tx(), step_no);
-    let result = install::remove_with_linked(name, &ctx.root, force, file_journal);
+    let result = install::remove_package_with_linked(name, &ctx.root, force, file_journal);
     install::record_remove_outcome(
         &mut recorder,
         &ctx.root,

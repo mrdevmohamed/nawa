@@ -34,7 +34,7 @@ fn default_priority() -> u32 {
 }
 
 /// Validate a repository id: conservative identifier charset.
-pub(crate) fn check_repo_id(id: &str) -> Result<()> {
+pub(crate) fn validate_repo_id(id: &str) -> Result<()> {
     if !crate::adapters::db::valid_name(id) {
         bail!("invalid repository id {id:?} (letters, digits, + _ . - only)");
     }
@@ -56,7 +56,7 @@ pub(crate) fn effective(cfg: &Config) -> Result<Vec<RepoConfig>> {
         }
         let mut ids = std::collections::BTreeSet::new();
         for r in &entries {
-            check_repo_id(&r.id)?;
+            validate_repo_id(&r.id)?;
             if !ids.insert(r.id.clone()) {
                 bail!("duplicate repository id {:?}", r.id);
             }
@@ -206,11 +206,11 @@ pub(crate) fn cmd_repoquery(
                 println!("Arch      : {}", e.arch);
                 println!(
                     "Size      : {}",
-                    crate::presentation::humanize::format_size(e.size)
+                    crate::adapters::humanize::format_size(e.size)
                 );
                 println!(
                     "Installed : {}",
-                    crate::presentation::humanize::format_size(e.installed_size)
+                    crate::adapters::humanize::format_size(e.installed_size)
                 );
                 println!("SHA-256   : {}", e.sha256);
                 println!("File      : {}", e.file);
@@ -298,7 +298,7 @@ pub(crate) fn cmd_clean(ctx: &crate::Ctx, category: &str, dry_run: bool) -> Resu
                         .file_name()
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_default();
-                    let Some(digest) = name
+                    let Some(_) = name
                         .strip_suffix(".nawa.tar.zst")
                         .map(str::to_string)
                         .and_then(|d| {
@@ -322,7 +322,6 @@ pub(crate) fn cmd_clean(ctx: &crate::Ctx, category: &str, dry_run: bool) -> Resu
                             .unwrap_or_default(),
                         name.strip_suffix(".nawa.tar.zst").unwrap_or(&name)
                     );
-                    let _ = digest;
                     if keep.contains(&full) {
                         if let Ok(md) = std::fs::metadata(&p) {
                             retained += md.len();
@@ -343,14 +342,14 @@ pub(crate) fn cmd_clean(ctx: &crate::Ctx, category: &str, dry_run: bool) -> Resu
     if dry_run {
         crate::nawa_info!(
             "dry run — would free {}, retaining {}",
-            crate::presentation::humanize::format_size(removed),
-            crate::presentation::humanize::format_size(retained)
+            crate::adapters::humanize::format_size(removed),
+            crate::adapters::humanize::format_size(retained)
         );
     } else {
         crate::nawa_info!(
             "cleaned {} (retained {} of referenced data)",
-            crate::presentation::humanize::format_size(removed),
-            crate::presentation::humanize::format_size(retained)
+            crate::adapters::humanize::format_size(removed),
+            crate::adapters::humanize::format_size(retained)
         );
     }
     Ok(())
@@ -358,10 +357,7 @@ pub(crate) fn cmd_clean(ctx: &crate::Ctx, category: &str, dry_run: bool) -> Resu
 
 fn clean_dir(dir: &Path, dry_run: bool) -> u64 {
     let mut freed = 0;
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return 0;
-    };
-    for e in rd.filter_map(|e| e.ok()) {
+    for e in crate::adapters::fswalk::read_dir_ok(dir) {
         let p = e.path();
         let name = p
             .file_name()

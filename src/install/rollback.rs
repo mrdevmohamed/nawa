@@ -13,12 +13,12 @@ use crate::install::payload::save_undo;
 use crate::install::previous::{resolve_previous, synthesize_entry};
 use crate::install::{
     inspect_archive_state, install_archive, install_archive_from_index_proof,
-    install_archive_pinned, FileJournalId, InstallOpts,
+    install_archive_pinned, FileJournalId, IndexProofOpts, InstallOpts,
 };
 
 pub(crate) fn rollback(name: &str, root: &Path) -> Result<()> {
     let db = Db::new(root);
-    crate::adapters::db::check_name(name)?;
+    crate::adapters::db::validate_name(name)?;
     let previous = match resolve_previous(root, name)? {
         Some(previous) => previous,
         None => bail!("no undo record for `{name}` — nothing to roll back"),
@@ -184,11 +184,18 @@ fn install_restore_source(
             install_archive_from_index_proof(
                 &object,
                 root,
-                false,
-                &digest,
-                crate::adapters::db::InstallReason::Keep,
-                None,
-                file_journal,
+                InstallOpts {
+                    force: false,
+                    allow_unsigned: false,
+                    key: None,
+                    reason: crate::adapters::db::InstallReason::Keep,
+                    pinned_sha: None,
+                    file_journal,
+                },
+                IndexProofOpts {
+                    expected_sha256: &digest,
+                    proof: None,
+                },
             ),
             "signed-index proof re-verified".to_string(),
         ),
@@ -261,10 +268,8 @@ pub(crate) fn verify_retained_index_proof(root: &Path, digest: &str) -> Result<(
         .context("the retained signer key for this artifact is missing or invalid")?;
     let sig_path = dir.join(format!("{digest}.index.toml.sig"));
     if sig_path.exists() {
-        let sig = std::fs::read(&sig_path).context("read retained index signature")?;
         let sf = sign::read_sig_file(&sig_path)
             .with_context(|| format!("parse retained index signature {}", sig_path.display()))?;
-        let _ = sig;
         sign::verify_bytes(&index_bytes, &key, &sf.sig)
             .context("the retained repository index no longer verifies against its signature")?;
     } else {
@@ -303,9 +308,10 @@ pub(crate) fn verify_retained_detached_proof(root: &Path, digest: &str) -> Resul
         .context("the retained detached signature no longer verifies")
 }
 
-#[allow(dead_code)] // convenience wrapper over remove_with
-pub(crate) fn remove(name: &str, root: &Path) -> Result<()> {
-    remove_with(name, root, false)
+/// Test-only convenience wrapper over [`remove_package_with`].
+#[cfg(test)]
+pub(crate) fn remove_package(name: &str, root: &Path) -> Result<()> {
+    remove_package_with(name, root, false)
 }
 
 /// Remove a package. Without `force`, refuse when another installed package
@@ -316,13 +322,14 @@ pub(crate) fn remove(name: &str, root: &Path) -> Result<()> {
 /// update fails; the db entry is only dropped once every file has been moved.
 /// A failure to move any file aborts the removal instead of silently
 /// leaving a half-removed package behind.
-pub(crate) fn remove_with(name: &str, root: &Path, force: bool) -> Result<()> {
-    remove_with_linked(name, root, force, None)
+#[cfg(test)] // only the unit tests remove without a file journal
+pub(crate) fn remove_package_with(name: &str, root: &Path, force: bool) -> Result<()> {
+    remove_package_with_linked(name, root, force, None)
 }
 
-/// [`remove_with`] with the logical transaction/step that owns the physical
+/// [`remove_package_with`] with the logical transaction/step that owns the physical
 /// removal journal.
-pub(crate) fn remove_with_linked(
+pub(crate) fn remove_package_with_linked(
     name: &str,
     root: &Path,
     force: bool,
@@ -420,7 +427,7 @@ pub(crate) fn remove_with_linked(
         tx.rollback();
         return Err(e);
     }
-    if let Err(e) = db.remove(name) {
+    if let Err(e) = db.remove_record(name) {
         // files and db must agree: put everything back
         tx.rollback();
         return Err(e);

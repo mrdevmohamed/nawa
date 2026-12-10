@@ -238,7 +238,7 @@ fn fetch_one(
             members.join(" ")
         );
         let root_dir = work.join("buildroot");
-        let _ = std::fs::remove_dir_all(&root_dir);
+        crate::adapters::pathutil::remove_dir_quietly(&root_dir);
         assembled = Some(
             closure::assemble(
                 &members,

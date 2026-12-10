@@ -178,6 +178,13 @@ pub(crate) fn getegid() -> u32 {
     unsafe { libc::getegid() }
 }
 
+/// True when the process runs as root (effective uid 0). Process identity,
+/// not presentation: moved here from `presentation::diag` so build, fetch,
+/// install and plugin code can ask without importing the presentation layer.
+pub(crate) fn is_root() -> bool {
+    rustix::process::geteuid().is_root()
+}
+
 // ---------------------------------------------------------------------------
 // the alarm-based section timeout (§4.5)
 // ---------------------------------------------------------------------------

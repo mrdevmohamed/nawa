@@ -1,5 +1,5 @@
 //! `apply-transaction`: execute an approved install/update plan (design
-//! §4.3/§4.4). `plan_install` decided *what* will happen; this use case owns
+//! §4.3/§4.4). `plan_execution` decided *what* will happen; this use case owns
 //! the per-package sequence of fetch/build and install steps and drives them
 //! through the transaction journal. All user-visible text goes through the
 //! [`UserInteraction`] port — this module owns the wording, the presentation
@@ -17,7 +17,7 @@ use crate::adapters::db;
 use crate::adapters::lock;
 use crate::application::context::Ctx;
 use crate::application::features::package::plan;
-use crate::application::features::package::plan_install::{Source, Sourcing};
+use crate::application::features::package::plan_execution::{Source, Sourcing};
 use crate::application::ports::user_interaction::{PlanRow, PlanView, UserInteraction};
 use crate::install;
 use crate::repo;
@@ -376,11 +376,7 @@ fn install_one(
                 details.allow_unsigned,
             )?;
         }
-        let info = crate::adapters::archive::parse_pkginfo(
-            &crate::adapters::archive::read_pkginfo(archive)?,
-        )?;
-        let metadata = crate::domain::package::metadata::PkgMetadata::from_pkginfo_map(&info)
-            .map_err(anyhow::Error::msg)?;
+        let metadata = crate::adapters::archive::load_pkginfo(archive)?;
         let relations = metadata
             .relations
             .as_ref()
@@ -414,7 +410,7 @@ fn install_one(
             let indexed_metadata = open
                 .metadata_for(&package)
                 .context("signed index has no complete metadata for the replacement package")?;
-            crate::domain::package::metadata::check_chain(&indexed_metadata, &metadata)
+            crate::domain::package::metadata::validate_chain(&indexed_metadata, &metadata)
                 .map_err(anyhow::Error::msg)
                 .context("replacement archive metadata does not match its authenticated index")?;
         }
@@ -491,13 +487,14 @@ fn install_one(
                     .unwrap_or(""),
             )?;
             let journal = install::FileJournalId::for_step(recorder.tx(), number);
-            let result = install::remove_with_linked(&replacement.name, &ctx.root, false, journal)
-                .and_then(|()| {
-                    if db.entry(&replacement.name)?.is_some() {
-                        bail!("replacement removal failed its database postcondition");
-                    }
-                    Ok(())
-                });
+            let result =
+                install::remove_package_with_linked(&replacement.name, &ctx.root, false, journal)
+                    .and_then(|()| {
+                        if db.entry(&replacement.name)?.is_some() {
+                            bail!("replacement removal failed its database postcondition");
+                        }
+                        Ok(())
+                    });
             install::record_remove_outcome(
                 &mut recorder,
                 &ctx.root,
@@ -533,11 +530,18 @@ fn install_one(
             install::install_archive_from_index_proof(
                 archive,
                 &ctx.root,
-                details.force,
-                expected,
-                effective_reason,
-                proof,
-                file_journal,
+                install::InstallOpts {
+                    force: details.force,
+                    allow_unsigned: false,
+                    key: None,
+                    reason: effective_reason,
+                    pinned_sha: None,
+                    file_journal,
+                },
+                install::IndexProofOpts {
+                    expected_sha256: expected,
+                    proof,
+                },
             )
         }
         pinned => {
@@ -575,8 +579,7 @@ fn install_one(
 
 /// The package name inside an archive (from .PKGINFO), when readable.
 pub(crate) fn archive_name_of(archive: &Path) -> Option<String> {
-    let raw = crate::adapters::archive::read_pkginfo(archive).ok()?;
-    let info = crate::adapters::archive::parse_pkginfo(&raw).ok()?;
+    let info = crate::adapters::archive::load_pkginfo_map(archive).ok()?;
     info.get("pkgname").cloned()
 }
 

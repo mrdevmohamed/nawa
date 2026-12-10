@@ -79,7 +79,7 @@ impl Recipe {
             }
         }
         // names/versions become directory and archive file names
-        crate::adapters::db::check_name(&self.package.name)?;
+        crate::adapters::db::validate_name(&self.package.name)?;
         if !crate::adapters::db::valid_version(&self.package.version) {
             bail!(
                 "recipe {} has an invalid package.version `{}`",
@@ -181,10 +181,10 @@ impl Recipe {
                     src.name
                 );
             }
-            check_rel_path("[[package.sources]] into", &src.into)
+            validate_rel_path("[[package.sources]] into", &src.into)
                 .with_context(|| format!("recipe {} source `{}`", self.package.name, src.name))?;
         }
-        check_rel_path("[package] workdir", &self.package.workdir)?;
+        validate_rel_path("[package] workdir", &self.package.workdir)?;
         // a build whose every input is a stamped plain file has no
         // reproducible mtime to derive the epoch from (§6)
         if !self.package.sources.is_empty()
@@ -236,7 +236,8 @@ impl Recipe {
                         self.package.name
                     );
                 }
-                check_rel_path(kind, p).with_context(|| format!("recipe {}", self.package.name))?;
+                validate_rel_path(kind, p)
+                    .with_context(|| format!("recipe {}", self.package.name))?;
             }
         }
         Ok(())
@@ -257,7 +258,7 @@ impl Recipe {
             ),
         ] {
             let Some(spec) = spec else { continue };
-            check_rel_path(&format!("{table} dir"), &spec.dir)
+            validate_rel_path(&format!("{table} dir"), &spec.dir)
                 .with_context(|| format!("recipe {}", self.package.name))?;
             if self.package.name == toolchain {
                 bail!(
@@ -313,7 +314,7 @@ pub(crate) fn is_lower_hex64(s: &str) -> bool {
 /// `into` / `workdir` are workspace-relative destinations (§4.2): never
 /// absolute, never ending in `/`, never escaping with a `..` component.
 /// Empty means the field's default.
-fn check_rel_path(kind: &str, value: &str) -> Result<()> {
+fn validate_rel_path(kind: &str, value: &str) -> Result<()> {
     if value.is_empty() {
         return Ok(());
     }

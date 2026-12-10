@@ -33,7 +33,6 @@ impl Class {
     pub fn of(e: &anyhow::Error) -> Self {
         // Collect the full message chain once (lower-cased for matching).
         let msgs: Vec<String> = e.chain().map(|c| c.to_string().to_lowercase()).collect();
-        let joined = msgs.join(" ");
 
         // 1. Interrupted first (highest priority signal).
         if e.chain().any(|c| {
@@ -72,7 +71,6 @@ impl Class {
             return Self::Io;
         }
 
-        let _ = joined;
         Self::Other
     }
 }

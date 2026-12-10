@@ -31,7 +31,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::presentation::humanize::format_size;
+use crate::adapters::humanize::format_size;
 use crate::recipe::model::Slim;
 
 /// Bumped whenever the slimming rules change. It is part of the build id, so
@@ -139,7 +139,7 @@ pub(crate) fn run(pkgdir: &Path, splitdir: &Path, policy: &Slim) -> Result<Repor
         rep.removed = cleanup(pkgdir);
     }
     if policy.split {
-        let _ = std::fs::remove_dir_all(splitdir);
+        crate::adapters::pathutil::remove_dir_quietly(splitdir);
         rep.subpackages = split(pkgdir, splitdir)?;
     }
     if policy.strip {
@@ -464,7 +464,7 @@ fn strip_one(flag: &str, file: &Path) -> Run {
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let tmp = file.with_file_name(format!(".{name}.nawa-strip"));
-    let _ = std::fs::remove_file(&tmp);
+    crate::adapters::pathutil::remove_file_quietly(&tmp);
     let out = Command::new("strip")
         .arg("-p") // keep mtimes
         .arg(flag)
@@ -474,7 +474,7 @@ fn strip_one(flag: &str, file: &Path) -> Run {
         .stdin(Stdio::null())
         .output();
     let fail = |why: String| {
-        let _ = std::fs::remove_file(&tmp);
+        crate::adapters::pathutil::remove_file_quietly(&tmp);
         Run::Failed(why)
     };
     match out {
@@ -500,7 +500,7 @@ fn strip_one(flag: &str, file: &Path) -> Run {
             fail(format!("{first} (original kept)"))
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let _ = std::fs::remove_file(&tmp);
+            crate::adapters::pathutil::remove_file_quietly(&tmp);
             Run::Missing
         }
         Err(e) => fail(e.to_string()),

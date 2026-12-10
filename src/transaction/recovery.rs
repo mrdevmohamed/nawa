@@ -23,8 +23,61 @@ pub(crate) fn reconcile(root: &Path, tx: u64) -> Result<Option<TransactionRecord
     let Some(state) = read_state(root, tx)? else {
         return Ok(None);
     };
-    let existing = super::history::load_record(root, tx).ok();
+    let existing = super::history::load_record_opt(root, tx)?;
     let db = crate::adapters::db::Db::new(root);
+    let (changes, any_committed, ambiguous) = reconcile_steps(root, tx, &db)?;
+
+    let status = if ambiguous {
+        TxStatus::NeedsRecovery
+    } else if any_committed {
+        TxStatus::Partial
+    } else {
+        TxStatus::Failed
+    };
+    let now = crate::adapters::artifact::now_secs();
+    Ok(Some(TransactionRecord {
+        schema: super::history::SCHEMA_VERSION,
+        id: tx,
+        command: state.command,
+        status: status.as_str().to_string(),
+        started_at: existing
+            .as_ref()
+            .map(|r| r.started_at)
+            .unwrap_or(state.started_at),
+        finished_at: Some(now),
+        duration_seconds: Some(now.saturating_sub(state.started_at)),
+        initiated_by: existing
+            .as_ref()
+            .map(|r| r.initiated_by.clone())
+            .unwrap_or_default(),
+        requested_packages: existing
+            .as_ref()
+            .map(|r| r.requested_packages.clone())
+            .unwrap_or_default(),
+        repository_ids: existing
+            .as_ref()
+            .map(|r| r.repository_ids.clone())
+            .unwrap_or_default(),
+        package_changes: changes,
+        undone_by: existing.as_ref().and_then(|r| r.undone_by),
+        undoes: existing.as_ref().and_then(|r| r.undoes),
+        groups: existing
+            .as_ref()
+            .map(|r| r.groups.clone())
+            .unwrap_or_default(),
+    }))
+}
+
+/// Reconcile every journaled step of one transaction: classify each
+/// step's outcome from its recorded result (or infer it from the live
+/// database when no result was written), write the inferred result
+/// back, and collect the package changes. Returns the changes plus
+/// whether any step committed and whether any step was ambiguous.
+fn reconcile_steps(
+    root: &Path,
+    tx: u64,
+    db: &crate::adapters::db::Db,
+) -> Result<(Vec<PackageChange>, bool, bool)> {
     let mut changes = Vec::new();
     let mut any_committed = false;
     let mut ambiguous = false;
@@ -116,46 +169,7 @@ pub(crate) fn reconcile(root: &Path, tx: u64) -> Result<Option<TransactionRecord
             hook,
         });
     }
-
-    let status = if ambiguous {
-        TxStatus::NeedsRecovery
-    } else if any_committed {
-        TxStatus::Partial
-    } else {
-        TxStatus::Failed
-    };
-    let now = crate::adapters::artifact::now_secs();
-    Ok(Some(TransactionRecord {
-        schema: super::history::SCHEMA_VERSION,
-        id: tx,
-        command: state.command,
-        status: status.as_str().to_string(),
-        started_at: existing
-            .as_ref()
-            .map(|r| r.started_at)
-            .unwrap_or(state.started_at),
-        finished_at: Some(now),
-        duration_seconds: Some(now.saturating_sub(state.started_at)),
-        initiated_by: existing
-            .as_ref()
-            .map(|r| r.initiated_by.clone())
-            .unwrap_or_default(),
-        requested_packages: existing
-            .as_ref()
-            .map(|r| r.requested_packages.clone())
-            .unwrap_or_default(),
-        repository_ids: existing
-            .as_ref()
-            .map(|r| r.repository_ids.clone())
-            .unwrap_or_default(),
-        package_changes: changes,
-        undone_by: existing.as_ref().and_then(|r| r.undone_by),
-        undoes: existing.as_ref().and_then(|r| r.undoes),
-        groups: existing
-            .as_ref()
-            .map(|r| r.groups.clone())
-            .unwrap_or_default(),
-    }))
+    Ok((changes, any_committed, ambiguous))
 }
 
 /// A missing target means removal only for an explicit remove action.
@@ -226,7 +240,7 @@ pub(crate) fn reconcile_incomplete(root: &Path) -> Result<Vec<String>> {
     let mut notes = Vec::new();
     for tx in journal::journaled_transactions(root)? {
         let pending = journal::pending_steps(root, tx)?;
-        let existing = super::history::load_record(root, tx).ok();
+        let existing = super::history::load_record_opt(root, tx)?;
         let final_record = existing.as_ref().is_some_and(|record| {
             matches!(
                 record.status().ok(),

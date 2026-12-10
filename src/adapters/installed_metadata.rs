@@ -41,7 +41,7 @@ pub(crate) fn capture(root: &Path, entries: &[super::db::Entry]) -> BTreeMap<Str
 
 fn read_db_copy(db: &super::db::Db, entry: &super::db::Entry) -> Result<PkgMetadata> {
     match db.pkginfo(&entry.name) {
-        Some(raw) => from_pkginfo(entry, &raw),
+        Some(raw) => from_pkginfo(entry, &super::archive::parse_pkginfo(&raw)?),
         None => bail!("no metadata copy in the database entry"),
     }
 }
@@ -49,11 +49,13 @@ fn read_db_copy(db: &super::db::Db, entry: &super::db::Entry) -> Result<PkgMetad
 fn read_object(root: &Path, entry: &super::db::Entry) -> Result<PkgMetadata> {
     let path = super::artifact::object_path(root, &entry.artifact_sha256)?;
     super::artifact::verify_object_file(&path, &entry.artifact_sha256)?;
-    from_pkginfo(entry, &super::archive::read_pkginfo(&path)?)
+    from_pkginfo(entry, &super::archive::load_pkginfo_map(&path)?)
 }
 
-fn from_pkginfo(entry: &super::db::Entry, raw: &str) -> Result<PkgMetadata> {
-    let info = super::archive::parse_pkginfo(raw)?;
+fn from_pkginfo(
+    entry: &super::db::Entry,
+    info: &std::collections::HashMap<String, String>,
+) -> Result<PkgMetadata> {
     if info.get("pkgname") != Some(&entry.name)
         || info.get("pkgver") != Some(&entry.version)
         || info.get("pkgrel").and_then(|s| s.parse::<u32>().ok()) != Some(entry.rel)
@@ -61,7 +63,7 @@ fn from_pkginfo(entry: &super::db::Entry, raw: &str) -> Result<PkgMetadata> {
     {
         bail!("stored metadata identity differs from installed record");
     }
-    PkgMetadata::from_pkginfo_map(&info).map_err(anyhow::Error::msg)
+    PkgMetadata::from_pkginfo_map(info).map_err(anyhow::Error::msg)
 }
 
 #[cfg(test)]
