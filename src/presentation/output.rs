@@ -248,6 +248,25 @@ macro_rules! nawa_error_chain {
     };
 }
 
+/// The `--verbose` flag as a boolean expression, for layers below
+/// presentation that need to gate work (not just a line) on verbosity
+/// without importing the presentation layer.
+#[macro_export]
+macro_rules! nawa_is_verbose {
+    () => {
+        $crate::presentation::output::is_verbose()
+    };
+}
+
+/// The `--quiet` flag as a boolean expression, same shape as
+/// [`nawa_is_verbose!`].
+#[macro_export]
+macro_rules! nawa_is_quiet {
+    () => {
+        $crate::presentation::output::is_quiet()
+    };
+}
+
 /// A mid-command warning rendered with its full cause chain (and hint).
 #[macro_export]
 macro_rules! nawa_warn_chain {

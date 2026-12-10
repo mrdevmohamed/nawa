@@ -16,7 +16,17 @@ use crate::install::{
     install_archive_pinned, FileJournalId, IndexProofOpts, InstallOpts,
 };
 
-pub(crate) fn rollback(name: &str, root: &Path, yes: bool, dry_run: bool) -> Result<()> {
+/// Restore the version recorded in the undo log for `name`.
+///
+/// `confirm` is the caller's prompt (presentation): this layer never
+/// imports presentation, so the handler passes its own confirm function
+/// in — the same port idea as `UserInteraction::confirm`.
+pub(crate) fn rollback(
+    name: &str,
+    root: &Path,
+    confirm: &dyn Fn(&str) -> Result<()>,
+    dry_run: bool,
+) -> Result<()> {
     let db = Db::new(root);
     crate::adapters::db::validate_name(name)?;
     let previous = match resolve_previous(root, name)? {
@@ -49,11 +59,11 @@ pub(crate) fn rollback(name: &str, root: &Path, yes: bool, dry_run: bool) -> Res
         return Ok(());
     }
     // a rollback replaces the installed version, so it asks like any other
-    // destructive command unless --yes was passed
-    crate::presentation::confirm::confirm(
-        &format!("nawa: roll back {name} to {}?", prev.version_full()),
-        yes,
-    )?;
+    // destructive command; the prompt itself lives in the caller
+    confirm(&format!(
+        "nawa: roll back {name} to {}?",
+        prev.version_full()
+    ))?;
 
     // Verify exact archived bytes and retained authentication evidence before
     // opening a transaction or touching the installed package.

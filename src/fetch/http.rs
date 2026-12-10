@@ -149,7 +149,7 @@ fn http_get(agent: &ureq::Agent, url: &str) -> Result<ureq::Response> {
             .to_string();
         // signed CDN URLs are hundreds of characters of noise: show only the
         // hosts, and only when asked (--verbose / NAWA_VERBOSE=1)
-        if crate::presentation::output::is_verbose() {
+        if crate::nawa_is_verbose!() {
             crate::nawa_info_stderr!(
                 "redirect {} -> {}",
                 current.host_str().unwrap_or("?"),
@@ -193,8 +193,8 @@ pub(crate) fn progress_line(
     total: Option<u64>,
     started: std::time::Instant,
 ) -> String {
+    use crate::adapters::humanize::format_duration;
     use crate::adapters::humanize::format_size;
-    use crate::presentation::humanize::format_duration;
     let mut line = match total {
         Some(t) if t > 0 => format!(
             "  {label}  {} / {}  {:>3}%",
@@ -246,7 +246,7 @@ fn stream_body(resp: ureq::Response, dest: &Path) -> Result<u64> {
     let mut buf = [0u8; 128 * 1024];
     let mut total = 0u64;
     let show = stderr_is_tty()
-        && !crate::presentation::output::is_quiet()
+        && !crate::nawa_is_quiet!()
         && !matches!(total_len, Some(t) if t < PROGRESS_MIN_BYTES);
     let label = progress_label(dest);
     let mut last = std::time::Instant::now();

@@ -261,9 +261,12 @@ fn run_package_command(ctx: &Ctx, cmd: Cmd) -> Result<()> {
                 },
             )
         }
-        Cmd::Rollback { name, dry_run, yes } => {
-            crate::install::rollback(&name, &ctx.root, yes, dry_run)
-        }
+        Cmd::Rollback { name, dry_run, yes } => crate::install::rollback(
+            &name,
+            &ctx.root,
+            &|prompt| crate::presentation::confirm::confirm(prompt, yes),
+            dry_run,
+        ),
         Cmd::History { action, limit } => cmd_history(ctx, action, limit),
         other => run_repo_command(ctx, other),
     }

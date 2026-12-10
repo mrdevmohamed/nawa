@@ -149,7 +149,7 @@ pub(crate) fn run_section(
         log.write_all(&buf).context("write build section log")?;
         // The full compiler output lives in the log; the console shows one
         // line per section (below) unless --verbose streams it live.
-        if crate::presentation::output::is_verbose() {
+        if crate::nawa_is_verbose!() {
             let mut out = std::io::stdout().lock();
             // A closed stdout (e.g. piped to `head`) must not fail the build.
             let _ = out.write_all(&buf);
@@ -175,7 +175,7 @@ pub(crate) fn run_section(
         "[{}] {} … ok ({})",
         rec.id(),
         label,
-        crate::presentation::humanize::format_duration(started.elapsed().as_secs())
+        crate::adapters::humanize::format_duration(started.elapsed().as_secs())
     );
     Ok(())
 }

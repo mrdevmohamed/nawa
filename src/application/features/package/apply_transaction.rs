@@ -129,7 +129,7 @@ pub(crate) fn apply_transaction(
     let from_repo = count_repo(&sources, extras);
     (ui.info)(&format!(
         "{} to install into {} ({from_repo} from the repository, {} to build)",
-        crate::presentation::humanize::plural(total, "package"),
+        crate::adapters::humanize::plural(total, "package"),
         ctx.root.display(),
         total - from_repo
     ));
@@ -141,12 +141,12 @@ pub(crate) fn apply_transaction(
     if sourcing.ask && from_repo == 0 {
         (ui.info)(&format!(
             "building all {} from source",
-            crate::presentation::humanize::plural(total, "package")
+            crate::adapters::humanize::plural(total, "package")
         ));
     }
     (ui.confirm)(&format!(
         "nawa: install {}?",
-        crate::presentation::humanize::plural(total, "package")
+        crate::adapters::humanize::plural(total, "package")
     ))?;
 
     let started = std::time::Instant::now();
@@ -237,7 +237,7 @@ pub(crate) fn apply_transaction(
                 (ui.stderr_line)(&format!(
                     "nawa: {} were installed before this failure — \
                      re-run the same command to continue (installed packages are skipped)",
-                    crate::presentation::humanize::plural(position, "package")
+                    crate::adapters::humanize::plural(position, "package")
                 ));
             }
             return Err(error);
@@ -581,7 +581,7 @@ fn install_one(
             details.number, details.total, details.what
         )
     })?;
-    let dur = crate::presentation::humanize::format_duration(started.elapsed().as_secs());
+    let dur = crate::adapters::humanize::format_duration(started.elapsed().as_secs());
     match action {
         transaction::history::StepAction::Upgrade => {
             let old = before

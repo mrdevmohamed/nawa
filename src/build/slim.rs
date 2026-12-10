@@ -74,21 +74,21 @@ impl Report {
         if self.stripped > 0 {
             parts.push(format!(
                 "stripped {}, -{}",
-                crate::presentation::humanize::plural(self.stripped, "file"),
+                crate::adapters::humanize::plural(self.stripped, "file"),
                 format_size(self.saved)
             ));
         }
         if self.removed > 0 {
             parts.push(format!(
                 "removed {}",
-                crate::presentation::humanize::plural(self.removed, "junk file")
+                crate::adapters::humanize::plural(self.removed, "junk file")
             ));
         }
         for sp in &self.subpackages {
             parts.push(format!(
                 "split -{} ({}, {})",
                 sp.suffix,
-                crate::presentation::humanize::plural(sp.files, "file"),
+                crate::adapters::humanize::plural(sp.files, "file"),
                 format_size(sp.size)
             ));
         }

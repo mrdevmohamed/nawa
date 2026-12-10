@@ -316,7 +316,7 @@ fn print_plan(plan: &UpgradePlan<'_>) {
     } else {
         crate::nawa_info!(
             "{} to upgrade:",
-            crate::presentation::humanize::plural(plan.upgrades.len(), "package")
+            crate::adapters::humanize::plural(plan.upgrades.len(), "package")
         );
         for upgrade in &plan.upgrades {
             let name = &upgrade.entry.name;
@@ -453,9 +453,8 @@ fn apply_plan(
                 done += 1;
                 // one line per package — the payload's own success line
                 // is verbose-only, so this is the only default-mode line
-                let dur = crate::presentation::humanize::format_duration(
-                    step_started.elapsed().as_secs(),
-                );
+                let dur =
+                    crate::adapters::humanize::format_duration(step_started.elapsed().as_secs());
                 let verb = if before.is_some() {
                     "upgrading"
                 } else {
@@ -490,13 +489,13 @@ fn apply_plan(
     if let Some(e) = first_err {
         return Err(e.context(format!(
             "upgraded {} before the failure",
-            crate::presentation::humanize::plural(done, "package")
+            crate::adapters::humanize::plural(done, "package")
         )));
     }
     crate::nawa_success!(
         "done — {} upgraded in {}",
-        crate::presentation::humanize::plural(done, "package"),
-        crate::presentation::humanize::format_duration(started.elapsed().as_secs())
+        crate::adapters::humanize::plural(done, "package"),
+        crate::adapters::humanize::format_duration(started.elapsed().as_secs())
     );
     Ok(())
 }
@@ -687,7 +686,7 @@ mod tests {
         .unwrap();
 
         // rollback to the pre-upgrade version
-        crate::install::rollback("demo", &root, true, false).unwrap();
+        crate::install::rollback("demo", &root, &|_| Ok(()), false).unwrap();
         assert_eq!(std::fs::read(root.join("bin")).unwrap(), b"one");
         let _ = std::fs::remove_dir_all(&base);
     }

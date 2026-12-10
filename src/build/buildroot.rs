@@ -50,7 +50,7 @@ pub(super) fn assemble_build_root(
         };
         crate::nawa_info!(
             "closure: {} in the build root ({}{}): {}",
-            crate::presentation::humanize::plural(members.len(), "package"),
+            crate::adapters::humanize::plural(members.len(), "package"),
             crate::build::closure::BASE_DEVEL,
             if with_check { " + check deps" } else { "" },
             member_list

@@ -998,17 +998,17 @@ mod tests {
         assert_eq!(std::fs::read(root.join("usr/bin/demo")).unwrap(), b"v2");
 
         // roll back to 1.0
-        rollback("demo", &root, true, false).unwrap();
+        rollback("demo", &root, &|_| Ok(()), false).unwrap();
         assert_eq!(std::fs::read(root.join("usr/bin/demo")).unwrap(), b"v1");
         let db = Db::new(&root);
         assert_eq!(db.entry("demo").unwrap().unwrap().version, "1.0");
 
         // ping-pong: undo record now points at 2.0
-        rollback("demo", &root, true, false).unwrap();
+        rollback("demo", &root, &|_| Ok(()), false).unwrap();
         assert_eq!(std::fs::read(root.join("usr/bin/demo")).unwrap(), b"v2");
 
         // and back again — the undo log alternates indefinitely
-        rollback("demo", &root, true, false).unwrap();
+        rollback("demo", &root, &|_| Ok(()), false).unwrap();
         assert_eq!(std::fs::read(root.join("usr/bin/demo")).unwrap(), b"v1");
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -1029,13 +1029,13 @@ mod tests {
         .unwrap();
         remove_package("gone", &root).unwrap();
         assert!(!root.join("usr/bin/gone").exists());
-        rollback("gone", &root, true, false).unwrap();
+        rollback("gone", &root, &|_| Ok(()), false).unwrap();
         assert_eq!(std::fs::read(root.join("usr/bin/gone")).unwrap(), b"x");
         let db = Db::new(&root);
         assert!(db.entry("gone").unwrap().is_some());
 
         // undo record now equals the installed version -> nothing to roll back
-        assert!(rollback("gone", &root, true, false).is_err());
+        assert!(rollback("gone", &root, &|_| Ok(()), false).is_err());
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -1794,7 +1794,7 @@ mod tests {
         let obj = crate::adapters::artifact::object_path(&root, &old_digest).unwrap();
         std::fs::write(&obj, b"tampered bytes").unwrap();
         assert!(
-            rollback("demo", &root, true, false).is_err(),
+            rollback("demo", &root, &|_| Ok(()), false).is_err(),
             "a corrupted cached archive must not be restorable"
         );
         // the system stays at 2.0
@@ -1832,7 +1832,7 @@ mod tests {
         // and hide the legacy named cache copy so only the object could have served
         let _ = std::fs::remove_file(root.join("var/cache/nawa/demo-1.0-1.nawa.tar.zst"));
         assert!(
-            rollback("demo", &root, true, false).is_err(),
+            rollback("demo", &root, &|_| Ok(()), false).is_err(),
             "rollback must refuse without the original bytes"
         );
         assert_eq!(std::fs::read(root.join("usr/bin/demo")).unwrap(), b"v2");
@@ -1867,7 +1867,7 @@ mod tests {
         let _ = std::fs::remove_file(root.join("var/cache/nawa/demo-1.0-1.nawa.tar.zst"));
         let _ = std::fs::remove_file(root.join("var/cache/nawa/demo-2.0-1.nawa.tar.zst"));
 
-        rollback("demo", &root, true, false).unwrap();
+        rollback("demo", &root, &|_| Ok(()), false).unwrap();
         assert_eq!(std::fs::read(root.join("usr/bin/demo")).unwrap(), b"v1");
         let db = Db::new(&root);
         assert_eq!(db.entry("demo").unwrap().unwrap().version, "1.0");
@@ -1875,7 +1875,7 @@ mod tests {
         let digest1 = crate::fetch::sha256_of_file(&v1).unwrap();
         assert_eq!(db.entry("demo").unwrap().unwrap().artifact_sha256, digest1);
         // ping-pong still works through the object store
-        rollback("demo", &root, true, false).unwrap();
+        rollback("demo", &root, &|_| Ok(()), false).unwrap();
         assert_eq!(std::fs::read(root.join("usr/bin/demo")).unwrap(), b"v2");
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -1905,7 +1905,7 @@ mod tests {
         )
         .unwrap();
 
-        rollback("demo", &root, true, false).unwrap();
+        rollback("demo", &root, &|_| Ok(()), false).unwrap();
         let records = crate::transaction::history::list_records(&root).unwrap();
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].command, "rollback");
@@ -1952,7 +1952,7 @@ mod tests {
         remove_legacy_slot(&root, "demo");
         write_upgrade_record(&root, &before, &after);
 
-        rollback("demo", &root, true, false).unwrap();
+        rollback("demo", &root, &|_| Ok(()), false).unwrap();
         assert_eq!(std::fs::read(root.join("usr/bin/demo")).unwrap(), b"v1");
         assert_eq!(
             Db::new(&root).entry("demo").unwrap().unwrap().version,
@@ -1962,7 +1962,7 @@ mod tests {
         // Delete the mirror again: the second slot must come from the rollback
         // transaction's recorded before-state, not a legacy file.
         remove_legacy_slot(&root, "demo");
-        rollback("demo", &root, true, false).unwrap();
+        rollback("demo", &root, &|_| Ok(()), false).unwrap();
         assert_eq!(std::fs::read(root.join("usr/bin/demo")).unwrap(), b"v2");
         assert_eq!(
             Db::new(&root).entry("demo").unwrap().unwrap().version,
@@ -2012,7 +2012,7 @@ mod tests {
             std::fs::copy(&v1, &cache).unwrap();
         }
 
-        rollback("demo", &root, true, false).unwrap();
+        rollback("demo", &root, &|_| Ok(()), false).unwrap();
         assert_eq!(std::fs::read(root.join("usr/bin/demo")).unwrap(), b"v1");
         assert_eq!(
             Db::new(&root).entry("demo").unwrap().unwrap().version,
@@ -2046,7 +2046,7 @@ mod tests {
         )
         .unwrap();
 
-        rollback("demo", &root, true, false).unwrap();
+        rollback("demo", &root, &|_| Ok(()), false).unwrap();
         assert_eq!(std::fs::read(root.join("usr/bin/demo")).unwrap(), b"v1");
         let original = crate::transaction::history::list_records(&root)
             .unwrap()
@@ -2063,7 +2063,7 @@ mod tests {
             "2.0"
         );
 
-        rollback("demo", &root, true, false).unwrap();
+        rollback("demo", &root, &|_| Ok(()), false).unwrap();
         assert_eq!(std::fs::read(root.join("usr/bin/demo")).unwrap(), b"v1");
         assert_eq!(
             Db::new(&root).entry("demo").unwrap().unwrap().version,
@@ -2107,7 +2107,7 @@ mod tests {
             b"v2\n"
         );
 
-        rollback("demo", &root, true, false).unwrap();
+        rollback("demo", &root, &|_| Ok(()), false).unwrap();
         assert_eq!(
             std::fs::read(root.join("etc/demo.conf")).unwrap(),
             b"local\n",
@@ -2205,7 +2205,7 @@ mod tests {
         let retained_index = dir.join(format!("{digest}.index.toml"));
         let bytes = std::fs::read(&retained_index).unwrap();
         std::fs::remove_file(&retained_index).unwrap();
-        let error = rollback("demo", &root, true, false).unwrap_err();
+        let error = rollback("demo", &root, &|_| Ok(()), false).unwrap_err();
         assert!(
             format!("{error:#}").contains("retained repository index"),
             "{error:#}"
@@ -2217,7 +2217,7 @@ mod tests {
         );
 
         std::fs::write(&retained_index, bytes).unwrap();
-        rollback("demo", &root, true, false).unwrap();
+        rollback("demo", &root, &|_| Ok(()), false).unwrap();
         assert_eq!(std::fs::read(root.join("usr/bin/demo")).unwrap(), b"v1");
         let _ = std::fs::remove_dir_all(&base);
     }
