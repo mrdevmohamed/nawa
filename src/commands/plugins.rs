@@ -39,11 +39,12 @@ pub(crate) fn cmd_plugin_list(ctx: &Ctx) -> Result<()> {
         return Ok(());
     }
     let pal = Palette::auto(Stream::Stdout);
-    println!(
+    let header = format!(
         "{:<14}  {:<8}  {:<9}  {:<7}  Source",
         "ID", "Version", "State", "API"
     );
-    println!("{}", "-".repeat(64));
+    println!("{header}");
+    println!("{}", crate::presentation::table::separator(header.len()));
     for plugin in &found {
         let (id, version, api) = if plugin.error.is_some() {
             (plugin.manifest.id.clone(), "-".to_string(), "-".to_string())

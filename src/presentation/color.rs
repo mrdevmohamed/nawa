@@ -41,10 +41,6 @@ impl Palette {
         Palette { enabled }
     }
 
-    pub fn enabled(&self) -> bool {
-        self.enabled
-    }
-
     fn wrap(&self, style: Style, s: &str) -> String {
         if self.enabled && !s.is_empty() {
             format!("{style}{s}{style:#}")

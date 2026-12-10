@@ -24,8 +24,9 @@ pub(crate) fn cmd_group_list(ctx: &Ctx) -> Result<()> {
         crate::nawa_info!("no groups installed");
         return Ok(());
     }
-    println!("{:<14}  {:<10}  Packages", "ID", "Installed");
-    println!("{}", "-".repeat(52));
+    let header = format!("{:<14}  {:<10}  Packages", "ID", "Installed");
+    println!("{header}");
+    println!("{}", crate::presentation::table::separator(header.len()));
     for g in &installed {
         println!(
             "{:<14}  {:<10}  {}",
@@ -57,7 +58,11 @@ pub(crate) fn cmd_group_info(ctx: &Ctx, id: &str) -> Result<()> {
             Some(e) => format!("{} ({})", e.version_full(), e.reason),
             None => "MISSING".to_string(),
         };
-        println!("  {:<24} {}", p, state);
+        println!(
+            "  {:<24} {}",
+            crate::presentation::table::truncate(p, 24),
+            state
+        );
     }
     Ok(())
 }

@@ -292,7 +292,7 @@ fn render_plan(view: &PlanView) {
     };
     let wn = rows
         .iter()
-        .map(|r| r.name.len())
+        .map(|r| crate::presentation::table::truncate(&r.name, 40).len())
         .max()
         .unwrap_or(0)
         .max("Package".len());
@@ -341,7 +341,10 @@ fn render_plan(view: &PlanView) {
         println!(
             "  {:>3}  {}  {}  {}  {dl:>wd$}  {inst:>wi$}  {:<wh$}  {}",
             i + 1,
-            pal.name(&format!("{:<wn$}", r.name)),
+            pal.name(&format!(
+                "{:<wn$}",
+                crate::presentation::table::truncate(&r.name, 40)
+            )),
             pal.ver(&format!("{:<wv$}", r.ver)),
             pal.dim(&format!("{:<6}", r.tag)),
             r.sha256
@@ -391,7 +394,10 @@ pub(crate) fn cmd_outdated(ctx: &Ctx) -> Result<()> {
     for (e, r) in &list {
         println!(
             "{} {} -> {}",
-            pal.name(&format!("{:<24}", e.name)),
+            pal.name(&format!(
+                "{:<24}",
+                crate::presentation::table::truncate(&e.name, 24)
+            )),
             pal.dim(&format!("{:<14}", format!("{}-{}", e.version, e.rel))),
             pal.ver(&format!("{}-{}", r.package.version, r.package.rel)),
         );

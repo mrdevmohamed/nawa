@@ -106,8 +106,9 @@ pub(crate) fn cmd_repolist(cfg: &Config, all: bool) -> Result<()> {
         crate::nawa_info!("no repositories configured");
         return Ok(());
     }
-    println!("{:<12}  {:<8}  {:<8}  URL", "ID", "State", "Priority");
-    println!("{}", "-".repeat(60));
+    let header = format!("{:<12}  {:<8}  {:<8}  URL", "ID", "State", "Priority");
+    println!("{header}");
+    println!("{}", crate::presentation::table::separator(header.len()));
     for r in &repos {
         if !all && !r.enabled {
             continue;

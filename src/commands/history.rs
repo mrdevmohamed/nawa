@@ -17,11 +17,12 @@ pub(crate) fn print_history(root: &Path, limit: usize) -> Result<()> {
         crate::nawa_info!("no transaction history yet");
         return Ok(());
     }
-    println!(
+    let header = format!(
         "{:<6}  {:<16}  {:<13}  {:<9}  Result",
         "ID", "Date", "Command", "Packages"
     );
-    println!("{}", "-".repeat(60));
+    println!("{header}");
+    println!("{}", crate::presentation::table::separator(header.len()));
     for r in records.iter().rev().take(limit) {
         println!(
             "{:<6}  {:<16}  {:<13}  {:<9}  {}",

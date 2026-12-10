@@ -286,15 +286,15 @@ pub(crate) fn cmd_query(
         return Ok(());
     }
     let needle = pattern.map(|p| p.to_lowercase());
-    if pal.enabled() {
-        println!(
-            "{} {} {} {}",
-            pal.header(&format!("{:<24}", "PACKAGE")),
-            pal.header(&format!("{:<12}", "VERSION")),
-            pal.header(&format!("{:<6}", "REL")),
-            pal.header("REASON"),
-        );
-    }
+    // the header is always printed; Palette degrades to plain text when
+    // colors are off, so there is no separate piped-output path
+    println!(
+        "{} {} {} {}",
+        pal.header(&format!("{:<24}", "PACKAGE")),
+        pal.header(&format!("{:<12}", "VERSION")),
+        pal.header(&format!("{:<6}", "REL")),
+        pal.header("REASON"),
+    );
     let mut shown = 0usize;
     for p in pkgs {
         if let Some(n) = &needle {
@@ -308,20 +308,16 @@ pub(crate) fn cmd_query(
         } else {
             pal.dim(&p.reason)
         };
-        if pal.enabled() {
-            println!(
-                "{} {} {} {}",
-                pal.name(&format!("{:<24}", p.name)),
-                pal.ver(&format!("{:<12}", p.version)),
-                pal.dim(&format!("rel-{:<3}", p.rel)),
-                reason,
-            );
-        } else {
-            println!(
-                "{:<24} {:<12} rel-{:<3} {}",
-                p.name, p.version, p.rel, p.reason
-            );
-        }
+        println!(
+            "{} {} {} {}",
+            pal.name(&format!(
+                "{:<24}",
+                crate::presentation::table::truncate(&p.name, 24)
+            )),
+            pal.ver(&format!("{:<12}", p.version)),
+            pal.dim(&format!("rel-{:<3}", p.rel)),
+            reason,
+        );
     }
     if shown == 0 {
         crate::nawa_info_stderr!(
@@ -425,14 +421,16 @@ pub(crate) fn cmd_revdep(
         print!("{}", fmt_revdep_pkg(&pal, &rep.unowned, &sug));
     }
     if rep.unparseable > 0 {
-        println!(
-            "{} {} ELF file(s) could not be parsed",
-            pal.warn("warning:"),
-            rep.unparseable
+        crate::nawa_warn!(
+            "{} could not be parsed",
+            crate::presentation::humanize::plural(rep.unparseable, "ELF file")
         );
     }
     let extra = if rep.unowned_checked {
-        format!(" + {} unowned file(s)", rep.unowned_files)
+        format!(
+            " + {}",
+            crate::presentation::humanize::plural(rep.unowned_files, "unowned file")
+        )
     } else {
         String::new()
     };
