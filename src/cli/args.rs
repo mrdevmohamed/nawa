@@ -11,7 +11,7 @@ use std::ffi::OsString;
     name = "nawa",
     version,
     about = "nawa — source-based package manager for a from-scratch Linux distribution",
-    after_help = "Global flags (--root --recipes --builddir --profiles --jobs) work \
+    after_help = "Global flags (--root --recipes --builddir --profiles --jobs --quiet --verbose) work \
                   anywhere on the line and may come from $NAWA_* variables or a nawa.toml \
                   config file (see `nawa init`, inspect with `nawa config show`).\n\
                   System-wide defaults (repository, install mode, ...) live in \
@@ -53,6 +53,15 @@ pub(crate) struct Cli {
     /// Parallel build jobs (default: the profile's `jobs`, else the CPU count)
     #[arg(long, global = true)]
     pub(crate) jobs: Option<u32>,
+
+    /// Print only errors and summaries (warnings stay visible)
+    #[arg(short = 'q', long, global = true, conflicts_with = "verbose")]
+    pub(crate) quiet: bool,
+
+    /// Print extra detail: per-section timings, cache decisions, full
+    /// paths/hashes, subprocess output (also on with NAWA_VERBOSE=1)
+    #[arg(short = 'v', long, global = true)]
+    pub(crate) verbose: bool,
 
     #[command(subcommand)]
     pub(crate) cmd: Cmd,

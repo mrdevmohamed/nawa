@@ -56,7 +56,7 @@ pub(crate) use extract::{
 pub(crate) use http::{download, download_opt, offline, set_offline};
 #[cfg(test)]
 pub(crate) use http::{
-    is_retryable, progress_label, progress_line, redirect_target, validate_offline,
+    is_retryable, progress_label, progress_line, redact_url, redirect_target, validate_offline,
 };
 pub(crate) use local::copy_local;
 pub(crate) use snapshot::snapshot_file;
@@ -99,13 +99,36 @@ mod tests {
     #[test]
     fn progress_line_shows_sizes_and_percent() {
         let mib = 1024 * 1024;
+        let fresh = std::time::Instant::now();
         assert_eq!(
-            progress_line("gtk3-3.24.52-1", 12 * mib, Some(48 * mib)),
+            progress_line("gtk3-3.24.52-1", 12 * mib, Some(48 * mib), fresh),
             "  gtk3-3.24.52-1  12.0 MiB / 48.0 MiB   25%"
         );
-        assert_eq!(progress_line("x", 3 * mib, None), "  x  3.0 MiB");
+        assert_eq!(progress_line("x", 3 * mib, None, fresh), "  x  3.0 MiB");
         // a server that lies (more bytes than Content-Length) never prints > 100%
-        assert!(progress_line("x", 2 * mib, Some(mib)).ends_with("100%"));
+        assert!(progress_line("x", 2 * mib, Some(mib), fresh).ends_with("100%"));
+        // after a second of downloading, speed and ETA appear
+        let old = fresh - std::time::Duration::from_secs(10);
+        let line = progress_line("x", 10 * mib, Some(40 * mib), old);
+        assert!(line.contains("1.0 MiB/s"), "{line}");
+        assert!(line.contains("ETA 30s"), "{line}");
+        // a finished download shows its average speed and no ETA
+        let done = progress_line("x", 10 * mib, Some(10 * mib), old);
+        assert!(done.contains("1.0 MiB/s"), "{done}");
+        assert!(!done.contains("ETA"), "{done}");
+    }
+
+    #[test]
+    fn redact_url_strips_credentials_and_tokens() {
+        assert_eq!(
+            redact_url("https://user:secret@example.test/stable/x.tar.zst?token=abc#frag"),
+            "https://example.test/stable/x.tar.zst"
+        );
+        assert_eq!(
+            redact_url("https://example.test/stable/"),
+            "https://example.test/stable/"
+        );
+        assert_eq!(redact_url("not a url"), "not a url");
     }
 
     #[test]

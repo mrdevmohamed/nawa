@@ -38,6 +38,7 @@ use adapters::{config, lock};
 use application::context::Ctx;
 use clap::Parser;
 use commands::{run, should_run_post_transaction_hooks};
+use presentation::output::Verbosity;
 
 // The cli items stay bound at the crate root (as before the cli module
 // split): `commands/fetching.rs` addresses `crate::default_jobs`, and the
@@ -51,8 +52,21 @@ fn main() {
         builddir,
         profiles,
         jobs,
+        quiet,
+        verbose,
         cmd,
     } = Cli::parse();
+    // Verbosity is process-wide (the output macros have no `Ctx`): set it
+    // before anything prints. `--quiet` wins over `--verbose` at the clap
+    // level (they conflict), and `NAWA_VERBOSE=1` is the `-v` alias.
+    let verbose_env = std::env::var_os("NAWA_VERBOSE").is_some_and(|v| v != "0" && !v.is_empty());
+    presentation::output::set_verbosity(if quiet {
+        Verbosity::Quiet
+    } else if verbose || verbose_env {
+        Verbosity::Verbose
+    } else {
+        Verbosity::Normal
+    });
     let overrides = Overrides {
         root,
         recipes,

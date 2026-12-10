@@ -36,8 +36,9 @@ pub(crate) fn offline() -> bool {
 pub(crate) fn validate_offline(url: &str, offline: bool) -> Result<()> {
     if offline {
         bail!(
-            "offline mode: {url} is not in the pre-fetch cache — \
-             populate it with `nawa fetch` or run once without --offline"
+            "offline mode: {} is not in the pre-fetch cache — \
+             populate it with `nawa fetch` or run once without --offline",
+            redact_url(url)
         );
     }
     Ok(())
@@ -65,9 +66,24 @@ fn agent() -> ureq::Agent {
         .build()
 }
 
+/// A URL safe to log or show in an error: host + path only, no userinfo,
+/// query or fragment (recipe/mirror URLs can carry tokens).
+pub(crate) fn redact_url(url: &str) -> String {
+    match url::Url::parse(url) {
+        Ok(mut u) => {
+            let _ = u.set_username("");
+            let _ = u.set_password(None);
+            u.set_query(None);
+            u.set_fragment(None);
+            u.to_string()
+        }
+        Err(_) => url.to_string(),
+    }
+}
+
 /// Only http(s) may be fetched at all (curl's `--proto =http,https`).
 fn parse_http_url(url: &str) -> Result<url::Url> {
-    let u = url::Url::parse(url).with_context(|| format!("invalid URL `{url}`"))?;
+    let u = url::Url::parse(url).with_context(|| format!("invalid URL `{}`", redact_url(url)))?;
     match u.scheme() {
         "http" | "https" => Ok(u),
         other => bail!("unsupported URL scheme `{other}:` — nawa fetches http(s) only"),
@@ -120,15 +136,20 @@ fn http_get(agent: &ureq::Agent, url: &str) -> Result<ureq::Response> {
             return Ok(resp);
         }
         if hop == MAX_REDIRECTS {
-            bail!("too many redirects fetching {url}");
+            bail!("too many redirects fetching {}", redact_url(url));
         }
         let loc = resp
             .header("Location")
-            .with_context(|| format!("redirect from {current} without Location"))?
+            .with_context(|| {
+                format!(
+                    "redirect from {} without Location",
+                    redact_url(current.as_str())
+                )
+            })?
             .to_string();
         // signed CDN URLs are hundreds of characters of noise: show only the
-        // hosts, and only when asked (NAWA_VERBOSE=1)
-        if std::env::var_os("NAWA_VERBOSE").is_some_and(|v| v != "0" && !v.is_empty()) {
+        // hosts, and only when asked (--verbose / NAWA_VERBOSE=1)
+        if crate::presentation::output::is_verbose() {
             crate::nawa_info_stderr!(
                 "redirect {} -> {}",
                 current.host_str().unwrap_or("?"),
@@ -144,9 +165,13 @@ fn http_get(agent: &ureq::Agent, url: &str) -> Result<ureq::Response> {
 pub(crate) fn redirect_target(current: &url::Url, loc: &str) -> Result<url::Url> {
     let next = current
         .join(loc)
-        .with_context(|| format!("bad redirect target `{loc}`"))?;
+        .with_context(|| format!("bad redirect target `{}`", redact_url(loc)))?;
     if next.scheme() != "https" {
-        bail!("refusing redirect {current} -> {next}: redirects must stay on https");
+        bail!(
+            "refusing redirect {} -> {}: redirects must stay on https",
+            redact_url(current.as_str()),
+            redact_url(next.as_str())
+        );
     }
     Ok(next)
 }
@@ -159,10 +184,18 @@ fn stderr_is_tty() -> bool {
 /// Downloads smaller than this get no progress line (index.toml, signatures).
 const PROGRESS_MIN_BYTES: u64 = 256 * 1024;
 
-/// Text of one progress line: `name  12.3 MiB / 45.0 MiB  27%` (no total: just the size).
-pub(crate) fn progress_line(label: &str, done: u64, total: Option<u64>) -> String {
+/// Text of one progress line: `name  12.3 MiB / 45.0 MiB  27%  1.2 MiB/s  ETA 25s`
+/// (no total: just the size). Speed and ETA appear once the download has
+/// run for at least a second, so early lines stay stable.
+pub(crate) fn progress_line(
+    label: &str,
+    done: u64,
+    total: Option<u64>,
+    started: std::time::Instant,
+) -> String {
     use crate::adapters::humanize::format_size;
-    match total {
+    use crate::presentation::humanize::format_duration;
+    let mut line = match total {
         Some(t) if t > 0 => format!(
             "  {label}  {} / {}  {:>3}%",
             format_size(done),
@@ -170,7 +203,22 @@ pub(crate) fn progress_line(label: &str, done: u64, total: Option<u64>) -> Strin
             (done.min(t) * 100 / t)
         ),
         _ => format!("  {label}  {}", format_size(done)),
+    };
+    let elapsed = started.elapsed();
+    if elapsed >= Duration::from_secs(1) {
+        let secs = elapsed.as_secs_f64();
+        if secs > 0.0 {
+            let speed = done as f64 / secs;
+            if speed > 0.0 {
+                line.push_str(&format!("  {}/s", format_size(speed as u64)));
+                if let Some(t) = total.filter(|t| *t > done) {
+                    let eta = ((t - done) as f64 / speed).ceil() as u64;
+                    line.push_str(&format!("  ETA {}", format_duration(eta)));
+                }
+            }
+        }
     }
+    line
 }
 
 /// `libepoxy-1.5.9-1.nawa.tar.zst.part` -> `libepoxy-1.5.9-1`
@@ -200,6 +248,7 @@ fn stream_body(resp: ureq::Response, dest: &Path) -> Result<u64> {
     let show = stderr_is_tty() && !matches!(total_len, Some(t) if t < PROGRESS_MIN_BYTES);
     let label = progress_label(dest);
     let mut last = std::time::Instant::now();
+    let started = last;
     let mut drawn = false;
     loop {
         let n = reader.read(&mut buf).context("read download body")?;
@@ -211,7 +260,10 @@ fn stream_body(resp: ureq::Response, dest: &Path) -> Result<u64> {
         total += n as u64;
         if show && (!drawn || last.elapsed() >= Duration::from_millis(100)) {
             // \x1b[K clears what a longer previous line left behind
-            eprint!("\r{}\x1b[K", progress_line(&label, total, total_len));
+            eprint!(
+                "\r{}\x1b[K",
+                progress_line(&label, total, total_len, started)
+            );
             let _ = std::io::stderr().flush();
             last = std::time::Instant::now();
             drawn = true;
@@ -220,7 +272,10 @@ fn stream_body(resp: ureq::Response, dest: &Path) -> Result<u64> {
     w.flush()
         .with_context(|| format!("flush {}", dest.display()))?;
     if show && (drawn || total >= PROGRESS_MIN_BYTES) {
-        eprintln!("\r{}\x1b[K", progress_line(&label, total, Some(total)));
+        eprintln!(
+            "\r{}\x1b[K",
+            progress_line(&label, total, Some(total), started)
+        );
     } else if drawn {
         eprint!("\r\x1b[K");
     }
@@ -256,7 +311,8 @@ fn fetch_to_file(agent: &ureq::Agent, url: &str, dest: &Path, attempts: u32) -> 
             Err(e) if is_retryable(&e) && attempt < attempts => {
                 let wait = backoff(attempt);
                 crate::nawa_info_stderr!(
-                    "{url}: attempt {attempt}/{attempts} failed ({e:#}); retrying in {wait:?}"
+                    "{}: attempt {attempt}/{attempts} failed ({e:#}); retrying in {wait:?}",
+                    redact_url(url)
                 );
                 std::thread::sleep(wait);
             }
@@ -273,7 +329,7 @@ pub(crate) fn download(url: &str, dest: &Path) -> Result<()> {
     let a = agent();
     match fetch_to_file(&a, url, dest, DOWNLOAD_ATTEMPTS)? {
         Outcome::Downloaded => Ok(()),
-        Outcome::Absent => bail!("download failed: {url}"),
+        Outcome::Absent => bail!("download failed: {}", redact_url(url)),
     }
 }
 
