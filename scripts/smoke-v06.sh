@@ -90,7 +90,7 @@ echo "   (dry run made no changes: OK)"
 echo "== 6. apply the remote upgrade =="
 $NAWA upgrade --yes --root "$ROOT" --recipes "$RECIPES" --repo "http://127.0.0.1:$PORT" >/dev/null
 grep -q v3 "$ROOT/usr/bin/demo"
-$NAWA rollback --root "$ROOT" demo >/dev/null
+$NAWA rollback --yes --root "$ROOT" demo >/dev/null
 grep -q v2 "$ROOT/usr/bin/demo"
 echo "   (remote upgrade + rollback: OK)"
 

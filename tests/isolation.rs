@@ -25,6 +25,8 @@ fn write_recipe(dir: &Path, body: &str) {
 }
 
 fn build(dir: &Path, before: &[&str], after: &[&str]) -> Output {
+    // -v: these tests assert on the build sections' own output (umask,
+    // uid, cache decisions), which quiet builds only write to the log.
     let mut c = nawa();
     c.env_remove("CFLAGS")
         .env_remove("CXXFLAGS")
@@ -33,6 +35,7 @@ fn build(dir: &Path, before: &[&str], after: &[&str]) -> Output {
         .args(["--recipes", dir.join("recipes").to_str().unwrap()])
         .args(["--builddir", dir.join("build").to_str().unwrap()])
         .args(["--profiles", dir.join("profiles").to_str().unwrap()])
+        .arg("-v")
         .args(before)
         .args(["build", "probe"])
         .args(after);
@@ -494,6 +497,8 @@ echo x > %{pkgdir}/usr/bin/probe
         .args(["--builddir", d.join("build").to_str().unwrap()])
         .args(["--profiles", d.join("profiles").to_str().unwrap()])
         .args([
+            // -v: the layer-activity lines ("(new layer)") are verbose-only
+            "-v",
             "build",
             "probe",
             "--isolation",
@@ -604,6 +609,8 @@ echo x > %{pkgdir}/usr/bin/probe
 "#,
     );
     let build = |d: &Path| {
+        // -v: BUILDING-NOW is the compile section's own echo, which quiet
+        // builds only write to the log
         nawa()
             .env_remove("CFLAGS")
             .env_remove("CXXFLAGS")
@@ -612,7 +619,7 @@ echo x > %{pkgdir}/usr/bin/probe
             .args(["--recipes", d.join("recipes").to_str().unwrap()])
             .args(["--builddir", d.join("build").to_str().unwrap()])
             .args(["--profiles", d.join("profiles").to_str().unwrap()])
-            .args(["build", "probe", "--isolation", "env", "--use-cache"])
+            .args(["-v", "build", "probe", "--isolation", "env", "--use-cache"])
             .output()
             .unwrap()
     };

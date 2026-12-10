@@ -54,7 +54,9 @@ if $NAWA install --root "$ROOT" "$T" 2>/dev/null; then echo "FAIL: tampered acce
 echo "   (tampered refused: OK)"
 
 echo "== 6. rollback v2 -> v1 =="
-$NAWA rollback --root "$ROOT" demo
+# rollback asks for confirmation since the output polish; scripts run
+# non-interactively, so pass --yes explicitly
+$NAWA rollback --yes --root "$ROOT" demo
 grep -q v1 "$ROOT/usr/bin/demo"
 
 echo "== 7. signed repo + upgrade 1.0 -> 2.0 =="
@@ -65,11 +67,11 @@ $NAWA upgrade --yes --root "$ROOT" --repo "$REPO"
 grep -q v2 "$ROOT/usr/bin/demo"
 
 echo "== 8. rollback ping-pong: 2.0 -> 1.0 -> 2.0 =="
-$NAWA rollback --root "$ROOT" demo && grep -q v1 "$ROOT/usr/bin/demo"
-$NAWA rollback --root "$ROOT" demo && grep -q v2 "$ROOT/usr/bin/demo"
+$NAWA rollback --yes --root "$ROOT" demo && grep -q v1 "$ROOT/usr/bin/demo"
+$NAWA rollback --yes --root "$ROOT" demo && grep -q v2 "$ROOT/usr/bin/demo"
 
 echo "== 9. config protection across upgrade (v3) =="
-$NAWA rollback --root "$ROOT" demo            # back to v1
+$NAWA rollback --yes --root "$ROOT" demo            # back to v1
 echo "my local tweak" > "$ROOT/etc/demo.conf"
 A3=$(py_make demo 3.0 1 "v3")
 $NAWA sign "$A3" --key "$KEYS/nawa.sec"
