@@ -131,6 +131,9 @@ fn run_full_closure_dance(d: &Path, runner: &mut dyn FnMut(&mut Command) -> Outp
         .args(["--builddir", d.join("build").to_str().unwrap()])
         .args(["--profiles", d.join("profiles").to_str().unwrap()])
         .args([
+            // -v: the assertions below read the compile section's own
+            // output, which quiet builds only write to the log
+            "-v",
             "build",
             "probe",
             "--isolation",

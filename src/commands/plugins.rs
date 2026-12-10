@@ -39,11 +39,12 @@ pub(crate) fn cmd_plugin_list(ctx: &Ctx) -> Result<()> {
         return Ok(());
     }
     let pal = Palette::auto(Stream::Stdout);
-    println!(
+    let header = format!(
         "{:<14}  {:<8}  {:<9}  {:<7}  Source",
         "ID", "Version", "State", "API"
     );
-    println!("{}", "-".repeat(64));
+    println!("{header}");
+    println!("{}", crate::presentation::table::separator(header.len()));
     for plugin in &found {
         let (id, version, api) = if plugin.error.is_some() {
             (plugin.manifest.id.clone(), "-".to_string(), "-".to_string())
@@ -271,8 +272,20 @@ pub(crate) fn cmd_plugin_run(ctx: &Ctx, id: &str, command: &str, args: &[String]
 /// Dispatch an unknown top-level command only when exactly one enabled plugin
 /// registered it and the administrator granted command.register.
 pub(crate) fn cmd_plugin_dispatch(ctx: &Ctx, command: &str, args: &[String]) -> Result<()> {
+    // `nawa service` was removed when Faseela moved to systemd; it must
+    // never be claimed by a plugin, so it is answered before the lookup
+    if command == "service" {
+        bail!(
+            "`nawa service` was removed when Faseela moved to systemd — \
+             manage services with `systemctl` (e.g. `systemctl status <name>`)"
+        );
+    }
     let state = effective_state(ctx);
     let found = plugins::discovery::discover(crate::adapters::sys::is_root())?;
+    let plugin_names: Vec<String> = found
+        .iter()
+        .flat_map(|plugin| plugin.manifest.commands.iter().cloned())
+        .collect();
     let mut candidates: Vec<_> = found
         .into_iter()
         .filter(|plugin| {
@@ -291,7 +304,24 @@ pub(crate) fn cmd_plugin_dispatch(ctx: &Ctx, command: &str, args: &[String]) -> 
         .collect();
 
     if candidates.is_empty() {
-        bail!("unknown command {command:?}; no enabled plugin has an administrator command.register grant");
+        // suggest a built-in or plugin-registered command for the typo;
+        // the names come from the discovery above, not a second scan
+        let mut names: Vec<String> = <crate::cli::Cli as clap::CommandFactory>::command()
+            .get_subcommands()
+            .filter(|c| !c.is_hide_set())
+            .flat_map(|c| {
+                std::iter::once(c.get_name().to_string()).chain(c.get_aliases().map(str::to_string))
+            })
+            .collect();
+        for name in plugin_names {
+            names.push(name);
+        }
+        names.sort();
+        names.dedup();
+        bail!(
+            "unknown command {command:?}; no enabled plugin has an administrator command.register grant{}",
+            crate::suggest::hint(command, &names)
+        );
     }
     if candidates.len() > 1 {
         let ids = candidates

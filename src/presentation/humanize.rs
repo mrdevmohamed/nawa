@@ -1,13 +1,13 @@
 //! Small human-readable formatters (durations, dates, sizes).
+//!
+//! `format_duration` and `plural` live in `adapters::humanize` — pure
+//! functions over numbers that build/fetch/install reporting uses too —
+//! and are re-exported here for the command layer.
 
-/// "3m05s" / "1h02m" / "12s"
-pub(crate) fn format_duration(secs: u64) -> String {
-    match secs {
-        0..=59 => format!("{secs}s"),
-        60..=3599 => format!("{}m{:02}s", secs / 60, secs % 60),
-        _ => format!("{}h{:02}m", secs / 3600, (secs % 3600) / 60),
-    }
-}
+// The duration/plural helpers are pure number formatters, not rendering:
+// they live in adapters so non-presentation layers can use them without
+// importing presentation (see scripts/check-layering.py).
+pub(crate) use crate::adapters::humanize::{format_duration, plural};
 
 /// Unix seconds -> "YYYY-MM-DD" (UTC). 0 (never recorded) renders as "-".
 pub(crate) fn format_date(secs: u64) -> String {
@@ -57,13 +57,5 @@ mod tests {
         assert_eq!(format_date(1_700_000_000), "2023-11-14");
         assert_eq!(format_date(1_704_067_200), "2024-01-01");
         assert_eq!(format_date(951_782_400), "2000-02-29"); // leap day
-    }
-
-    #[test]
-    fn duration_formatting() {
-        assert_eq!(format_duration(0), "0s");
-        assert_eq!(format_duration(59), "59s");
-        assert_eq!(format_duration(185), "3m05s");
-        assert_eq!(format_duration(3720), "1h02m");
     }
 }

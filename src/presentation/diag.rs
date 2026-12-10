@@ -80,18 +80,46 @@ fn hint(e: &anyhow::Error, env: &Env) -> Option<String> {
             "this command changes the system and needs root privileges; run it again {how}"
         ));
     }
-    None
+    match Class::of(e) {
+        Class::Checksum => Some(
+            "the download may be corrupt or the mirror out of sync — \
+             re-download the package or try another mirror"
+                .to_string(),
+        ),
+        Class::Offline => Some("run `nawa fetch` first, or retry without --offline".to_string()),
+        Class::Trust => Some(
+            "the package is not signed by a trusted key — add the key with \
+             `nawa trust <key.pub>` or check the repository"
+                .to_string(),
+        ),
+        _ => None,
+    }
 }
 
 /// Multi-line, colored (when `p` is enabled) description of `e`, ending with
-/// a newline.
-pub(crate) fn render_error(e: &anyhow::Error, p: &Palette, env: &Env) -> String {
+/// a newline. `level` is `Error` for failures and `Warning` for problems
+/// the command continues past.
+pub(crate) fn render_diagnostic(
+    e: &anyhow::Error,
+    p: &Palette,
+    env: &Env,
+    level: crate::presentation::output::Level,
+) -> String {
     let mut chain = e.chain();
     let head = chain.next().map(|c| c.to_string()).unwrap_or_default();
+    let label = level.label();
+    let style = level.style();
+    // the label style is raw anstyle: only apply it when the palette is
+    // enabled, or plain output would still carry escape codes
+    let styled_label = if p.enabled() {
+        format!("{style}{label}{style:#}")
+    } else {
+        label.to_string()
+    };
     let mut out = format!(
         "{} {} {}\n",
         p.brand("nawa:"),
-        p.err("error:"),
+        styled_label,
         strip_os_error(&head)
     );
     for cause in chain {
@@ -105,6 +133,18 @@ pub(crate) fn render_error(e: &anyhow::Error, p: &Palette, env: &Env) -> String 
         out.push_str(&format!("{} {} {}\n", p.brand("nawa:"), p.warn("hint:"), h));
     }
     out
+}
+
+/// Multi-line, colored (when `p` is enabled) description of `e`, ending with
+/// a newline.
+pub(crate) fn render_error(e: &anyhow::Error, p: &Palette, env: &Env) -> String {
+    render_diagnostic(e, p, env, crate::presentation::output::Level::Error)
+}
+
+/// Same shape as [`render_error`], but as a warning (the command continues
+/// after it).
+pub(crate) fn render_warning(e: &anyhow::Error, p: &Palette, env: &Env) -> String {
+    render_diagnostic(e, p, env, crate::presentation::output::Level::Warning)
 }
 
 #[cfg(test)]
@@ -150,6 +190,31 @@ mod tests {
     fn permission_denied_without_a_helper_says_as_root() {
         let text = render_error(&denied(), &Palette::new(false), &env(false, None));
         assert!(text.ends_with("run it again as root\n"), "{text}");
+    }
+
+    #[test]
+    fn checksum_offline_and_trust_failures_get_hints() {
+        let checksum = anyhow::anyhow!("sha256 mismatch for curl-8.9-1.nawa.tar.zst");
+        let text = render_error(&checksum, &Palette::new(false), &env(true, None));
+        assert!(text.contains("nawa: hint: "), "{text}");
+        assert!(text.contains("re-download"), "{text}");
+        let offline = anyhow::anyhow!("offline mode: cannot download https://example.test/x");
+        let text = render_error(&offline, &Palette::new(false), &env(true, None));
+        assert!(text.contains("nawa fetch"), "{text}");
+        let trust = anyhow::anyhow!("signature verification failed for index.toml");
+        let text = render_error(&trust, &Palette::new(false), &env(true, None));
+        assert!(text.contains("nawa trust"), "{text}");
+    }
+
+    #[test]
+    fn warning_rendering_uses_the_warning_label() {
+        let e = anyhow::anyhow!("sha256 mismatch for foo");
+        let text = render_warning(&e, &Palette::new(false), &env(true, None));
+        assert!(
+            text.starts_with("nawa: warning: sha256 mismatch for foo\n"),
+            "{text}"
+        );
+        assert!(text.contains("nawa: hint: "), "{text}");
     }
 
     #[test]

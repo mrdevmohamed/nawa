@@ -35,9 +35,11 @@ const SIGNUMS: [libc::c_int; 3] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
 /// How many signals force an immediate exit (the first ones are deferred).
 const FORCE_AFTER: u32 = 3;
 
-const FIRST_MSG: &[u8] = b"\nnawa: interrupt received - finishing the current step safely \
+const FIRST_MSG: &[u8] =
+    b"\nnawa: note: interrupt received \xE2\x80\x94 finishing the current step safely \
 (nothing is left half-installed; press Ctrl+C again to force quit)\n";
-const FORCE_MSG: &[u8] = b"\nnawa: forced exit - the next nawa run will repair any \
+const FORCE_MSG: &[u8] =
+    b"\nnawa: warning: forced exit \xE2\x80\x94 the next nawa run will repair any \
 interrupted transaction\n";
 
 /// The error returned by [`check`]; `main` turns it into exit status 130.

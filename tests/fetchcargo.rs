@@ -352,7 +352,10 @@ fn run_fetch_build_with_isolation(
     extra_args: &[&str],
 ) -> (String, String, bool) {
     let out = nawa()
+        // -v: these tests assert on the built program's own output, which
+        // the build sections print — quiet builds only write it to the log
         .args([
+            "-v",
             "--recipes",
             s.join("recipes").to_str().unwrap(),
             "--builddir",

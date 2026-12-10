@@ -138,6 +138,9 @@ pub(crate) fn cmd_build(
     )?;
     op.finish(result.as_ref().err())?;
     result?;
+    // the payload's own success line is verbose-only, so this is the
+    // default-mode confirmation for `build --install`
+    crate::nawa_success!("installed {} into {}", name, ctx.root.display());
     Ok(())
 }
 
@@ -165,7 +168,7 @@ pub(crate) fn prepare_build(
         .unwrap_or_else(default_jobs);
     if !env.is_empty() {
         let flags: Vec<String> = env.iter().map(|(k, v)| format!("{k}={v}")).collect();
-        crate::nawa_info!("profile {arch}: {}", flags.join(" "));
+        crate::nawa_verbose!("profile {arch}: {}", flags.join(" "));
     }
 
     // isolation precedence: --isolation > profile [build] isolation > none

@@ -20,7 +20,11 @@ pub(crate) fn cmd_sandbox_probe(op: Option<String>) -> Result<()> {
                     false
                 }
                 Err(e) => {
-                    println!("ERROR {o}: {e:#}");
+                    // the full chain goes to stderr through the standard
+                    // renderer; stdout keeps the machine-readable marker
+                    // the parent probe parses
+                    crate::presentation::output::emit_error_chain(&e);
+                    println!("ERROR {o}");
                     false
                 }
             };
@@ -38,7 +42,9 @@ pub(crate) fn cmd_sandbox_probe(op: Option<String>) -> Result<()> {
                 let text = String::from_utf8_lossy(&out.stdout);
                 let one_line = text
                     .lines()
-                    .find(|l| l.starts_with("PASS") || l.starts_with("FAIL"))
+                    .find(|l| {
+                        l.starts_with("PASS") || l.starts_with("FAIL") || l.starts_with("ERROR")
+                    })
                     .unwrap_or_default();
                 println!("{one_line}");
                 if !out.status.success() {

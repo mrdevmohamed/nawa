@@ -24,8 +24,9 @@ pub(crate) fn cmd_group_list(ctx: &Ctx) -> Result<()> {
         crate::nawa_info!("no groups installed");
         return Ok(());
     }
-    println!("{:<14}  {:<10}  Packages", "ID", "Installed");
-    println!("{}", "-".repeat(52));
+    let header = format!("{:<14}  {:<10}  Packages", "ID", "Installed");
+    println!("{header}");
+    println!("{}", crate::presentation::table::separator(header.len()));
     for g in &installed {
         println!(
             "{:<14}  {:<10}  {}",
@@ -57,7 +58,11 @@ pub(crate) fn cmd_group_info(ctx: &Ctx, id: &str) -> Result<()> {
             Some(e) => format!("{} ({})", e.version_full(), e.reason),
             None => "MISSING".to_string(),
         };
-        println!("  {:<24} {}", p, state);
+        println!(
+            "  {:<24} {}",
+            crate::presentation::table::truncate(p, 24),
+            state
+        );
     }
     Ok(())
 }
@@ -113,9 +118,9 @@ pub(crate) fn cmd_group_install(
         .unwrap_or_else(|| open.dir.display().to_string());
 
     crate::nawa_info!(
-        "installing group {} — {} package(s){}",
+        "installing group {} — {}{}",
         definition.name,
-        packages.len(),
+        crate::presentation::humanize::plural(packages.len(), "package"),
         if with_optional {
             " (including optional)"
         } else {
@@ -198,8 +203,8 @@ pub(crate) fn cmd_group_remove(ctx: &Ctx, id: &str, yes: bool) -> Result<()> {
     if !candidates.is_empty() {
         confirm::confirm(
             &format!(
-                "nawa: remove {} package(s) of group {id}?",
-                candidates.len()
+                "nawa: remove {} of group {id}?",
+                crate::presentation::humanize::plural(candidates.len(), "package")
             ),
             yes,
         )?;
@@ -261,7 +266,10 @@ pub(crate) fn cmd_group_remove(ctx: &Ctx, id: &str, yes: bool) -> Result<()> {
             // interruption happens between the two durable operations.
             op.finish(None)?;
             groups::membership::remove_membership(&ctx.root, id)?;
-            crate::nawa_info!("group {id} removed ({} package(s))", candidates.len());
+            crate::nawa_info!(
+                "group {id} removed ({})",
+                crate::presentation::humanize::plural(candidates.len(), "package")
+            );
             Ok(())
         }
     }

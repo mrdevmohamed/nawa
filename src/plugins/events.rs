@@ -86,7 +86,7 @@ pub(crate) fn dispatch_pending(
             {
                 return;
             }
-            crate::nawa_warn!("could not lock plugin event outbox: {error:#}");
+            crate::nawa_warn_chain!(error.context("could not lock plugin event outbox"));
             return;
         }
     };
@@ -106,7 +106,9 @@ pub(crate) fn dispatch_pending(
         let record = match load_event(&path) {
             Ok(record) => record,
             Err(error) => {
-                crate::nawa_warn!("cannot load observer event {}: {error:#}", path.display());
+                crate::nawa_warn_chain!(
+                    error.context(format!("cannot load observer event {}", path.display()))
+                );
                 continue;
             }
         };
@@ -120,7 +122,7 @@ pub(crate) fn dispatch_pending(
             );
             if let Err(error) = store_failure(root, &failure) {
                 diagnostics_complete = false;
-                crate::nawa_warn!("could not store observer failure: {error:#}");
+                crate::nawa_warn_chain!(error.context("could not store observer failure"));
             }
         }
         // Retain the event if its failure diagnostics could not be persisted.

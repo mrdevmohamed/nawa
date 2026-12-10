@@ -446,7 +446,7 @@ pub(crate) fn verify_standalone(file: &Path, root: &Path, key: Option<&Path>) ->
     if let Some(kp) = key {
         let vk = load_verify_key(kp)?;
         verify(file, &vk, &sf.sig)?;
-        println!(
+        crate::nawa_success!(
             "{}: signature OK (explicit key {})",
             file.display(),
             kp.display()
@@ -455,14 +455,14 @@ pub(crate) fn verify_standalone(file: &Path, root: &Path, key: Option<&Path>) ->
     }
     for (name, vk) in trusted_keys(root)? {
         if verify(file, &vk, &sf.sig).is_ok() {
-            println!("{}: signature OK (trusted key {})", file.display(), name);
+            crate::nawa_success!("{}: signature OK (trusted key {})", file.display(), name);
             return Ok(());
         }
     }
     if trusted_keys(root)?.is_empty() {
         verify(file, &sf.embedded, &sf.sig)?;
         crate::nawa_warn!("no trusted keys configured — verified against embedded key");
-        println!("{}: signature OK (embedded key)", file.display());
+        crate::nawa_success!("{}: signature OK (embedded key)", file.display());
         return Ok(());
     }
     bail!("signature does not match any trusted key")

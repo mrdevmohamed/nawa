@@ -73,11 +73,11 @@ fn upgrade_inner(
     }
 
     if opts.dry_run {
-        crate::nawa_info!("dry run — no changes made");
+        crate::nawa_info!("dry run — nothing changed");
         return Ok(());
     }
     if plan.upgrades.is_empty() {
-        crate::nawa_info!("no ordinary package upgrades to apply");
+        crate::nawa_info!("everything is up to date");
         return Ok(());
     }
 
@@ -88,7 +88,6 @@ fn upgrade_inner(
 
 struct PlannedUpgrade<'a> {
     entry: &'a repo::RepoEntry,
-    new_version: String,
     reason: crate::domain::planning::install::Why,
 }
 
@@ -243,9 +242,8 @@ fn select_package_upgrades<'a>(
                 return Ok(PackageSelection {
                     upgrades: candidates
                         .into_iter()
-                        .map(|(entry, new_version)| PlannedUpgrade {
+                        .map(|(entry, _)| PlannedUpgrade {
                             entry,
-                            new_version,
                             reason: crate::domain::planning::install::Why::Update,
                         })
                         .collect(),
@@ -264,7 +262,6 @@ fn select_package_upgrades<'a>(
                     .expect("resolved authenticated entry");
                 PlannedUpgrade {
                     entry,
-                    new_version: format!("{}-{}-{}", entry.name, entry.version, entry.rel),
                     reason: item.why,
                 }
             })
@@ -295,13 +292,12 @@ fn select_package_upgrades<'a>(
     let upgrades = ordered
         .iter()
         .map(|name| {
-            let (entry, new_version) = candidates
+            let (entry, _) = candidates
                 .iter()
                 .find(|(entry, _)| &entry.name == name)
                 .expect("ordered name came from the plan");
             PlannedUpgrade {
                 entry,
-                new_version: new_version.clone(),
                 reason: crate::domain::planning::install::Why::Update,
             }
         })
@@ -316,22 +312,29 @@ fn select_package_upgrades<'a>(
 fn print_plan(plan: &UpgradePlan<'_>) {
     let pal = crate::presentation::color::Palette::auto(crate::presentation::color::Stream::Stdout);
     if plan.upgrades.is_empty() {
-        crate::nawa_info!("no ordinary package upgrades are required");
+        crate::nawa_info!("everything is up to date");
     } else {
-        crate::nawa_info!("{} package(s) to upgrade:", plan.upgrades.len());
+        crate::nawa_info!(
+            "{} to upgrade:",
+            crate::adapters::humanize::plural(plan.upgrades.len(), "package")
+        );
         for upgrade in &plan.upgrades {
             let name = &upgrade.entry.name;
             let cur = plan
                 .installed
                 .get(name)
-                .map(|e| e.version_full())
+                .map(|e| format!("{}-{}", e.version, e.rel))
                 .unwrap_or_default();
+            let new = format!("{}-{}", upgrade.entry.version, upgrade.entry.rel);
             println!(
                 "  {} {} {} {}",
-                pal.name(&format!("{name:<24}")),
+                pal.name(&format!(
+                    "{:<24}",
+                    crate::presentation::table::truncate(name, 24)
+                )),
                 pal.ver(&cur),
                 pal.dim("->"),
-                pal.ok(&upgrade.new_version),
+                pal.ok(&new),
             );
         }
     }
@@ -357,9 +360,12 @@ fn apply_plan(
     let db_here = Db::new(root);
     let mut done = 0usize;
     let mut first_err: Option<anyhow::Error> = None;
-    for upgrade in &plan.upgrades {
+    let started = std::time::Instant::now();
+    let total = plan.upgrades.len();
+    for (position, upgrade) in plan.upgrades.iter().enumerate() {
         let name = &upgrade.entry.name;
         let re = upgrade.entry;
+        let step_started = std::time::Instant::now();
         // a Ctrl+C that arrived during the previous package was deferred
         // until it was complete; stop before starting the next one
         if let Err(error) = crate::adapters::interrupt::check() {
@@ -443,7 +449,36 @@ fn apply_plan(
             &outcome,
         )?;
         match &outcome {
-            Ok(_) => done += 1,
+            Ok(_) => {
+                done += 1;
+                // one line per package — the payload's own success line
+                // is verbose-only, so this is the only default-mode line
+                let dur =
+                    crate::adapters::humanize::format_duration(step_started.elapsed().as_secs());
+                let verb = if before.is_some() {
+                    "upgrading"
+                } else {
+                    "installing"
+                };
+                let old = before
+                    .as_ref()
+                    .map(|e| format!("{}-{}", e.version, e.rel))
+                    .unwrap_or_default();
+                let new = format!("{}-{}", re.version, re.rel);
+                if before.is_some() {
+                    crate::nawa_info!(
+                        "[{}/{}] upgrading {name} {old} -> {new} … ok ({dur})",
+                        position + 1,
+                        total
+                    );
+                } else {
+                    crate::nawa_info!(
+                        "[{}/{}] {verb} {name}-{new} … ok ({dur})",
+                        position + 1,
+                        total
+                    );
+                }
+            }
             Err(error) => {
                 first_err = Some(anyhow::anyhow!("{error:#}"));
                 break;
@@ -453,11 +488,15 @@ fn apply_plan(
     op.finish(first_err.as_ref())?;
     if let Some(e) = first_err {
         return Err(e.context(format!(
-            "upgraded {done} of {} package(s) before the failure",
-            ordered.len()
+            "upgraded {} before the failure",
+            crate::adapters::humanize::plural(done, "package")
         )));
     }
-    crate::nawa_info!("upgraded {done} package(s)");
+    crate::nawa_success!(
+        "done — {} upgraded in {}",
+        crate::adapters::humanize::plural(done, "package"),
+        crate::adapters::humanize::format_duration(started.elapsed().as_secs())
+    );
     Ok(())
 }
 
@@ -647,7 +686,7 @@ mod tests {
         .unwrap();
 
         // rollback to the pre-upgrade version
-        crate::install::rollback("demo", &root).unwrap();
+        crate::install::rollback("demo", &root, &|_| Ok(()), false).unwrap();
         assert_eq!(std::fs::read(root.join("bin")).unwrap(), b"one");
         let _ = std::fs::remove_dir_all(&base);
     }

@@ -90,7 +90,9 @@ nawa install hello
 
 The default auto install mode prefers a repository package when it is suitable for the machine and at least as new as the local recipe; otherwise it builds from the recipe. Use --build to force a source build or --from-repo to require a repository package.
 
-Package-changing operations normally ask for confirmation. Use --yes for deliberate non-interactive operation.
+Package-changing operations normally ask for confirmation. Use --yes for deliberate non-interactive operation. Rollback asks too: `nawa rollback hello --dry-run` previews the restore, `nawa rollback hello --yes` applies it without prompting.
+
+Output is one line per package or build section plus a summary; pass --quiet (`-q`) for scripts (errors and the summary only) or --verbose (`-v`) to see timings, cache decisions and live compiler output. A search or query that matches nothing exits 1; a check that finds nothing to do (outdated, update, upgrade) exits 0.
 
 ## 6. Test against a separate root
 

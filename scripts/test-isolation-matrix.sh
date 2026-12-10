@@ -162,7 +162,9 @@ fi
     umask 0002
     unset NAWA_LAYER_CACHE NAWA_NO_LAYER_CACHE
   fi
-  nawa build probe --isolation "$level" "${degraded[@]}"
+  # -v: the level checks below grep the build sections' own output
+  # (bash=/deptool-lib=), which quiet builds only write to the log
+  nawa build probe --isolation "$level" "${degraded[@]}" -v
 ) > "$WORK/probe.log" 2>&1 \
   || { cat "$WORK/probe.log"; die "nawa build probe --isolation $level failed"; }
 cat "$WORK/probe.log"
@@ -185,7 +187,9 @@ fi
 if [[ $level == sandbox || $level == closure ]]; then
   # netprobe has no build deps, so build it at the same level it is testing
   # (closure needs base-devel in the closure, which is already built above)
-  nawa build netprobe --isolation "$level" "${degraded[@]}" > "$WORK/netprobe.log" 2>&1 \
+  # -v: the network-blocked verdict is the section's own echo, which
+  # quiet builds only write to the log
+  nawa build netprobe --isolation "$level" "${degraded[@]}" -v > "$WORK/netprobe.log" 2>&1 \
     || { cat "$WORK/netprobe.log"; die "$level: network is reachable from inside the build"; }
   grep -q 'network-blocked' "$WORK/netprobe.log" \
     || die "$level: netprobe did not report network-blocked"

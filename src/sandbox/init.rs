@@ -84,7 +84,7 @@ pub(crate) fn init(path: &Path) -> Result<i32> {
         let code = match run_pid1(&spec) {
             Ok(()) => EXEC_MUST_NOT_RETURN, // exec must not return
             Err(e) => {
-                crate::nawa_info_stderr!("sandbox: {e:#}");
+                crate::nawa_error_chain!(e.context("sandbox setup failed"));
                 PID1_SETUP_FAILED
             }
         };

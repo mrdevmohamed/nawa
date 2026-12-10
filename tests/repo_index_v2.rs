@@ -387,12 +387,12 @@ fn upgrade_uses_v2_index_hashes_without_package_sidecars() {
     let cached_sig = dir.join("root/var/cache/nawa/hello-2-1.nawa.tar.zst.sig");
     assert!(!cached_sig.exists());
 
-    ok(run(&dir, &["rollback", "hello"]));
+    ok(run(&dir, &["rollback", "--yes", "hello"]));
     assert_eq!(
         fs::read_to_string(dir.join("root/usr/share/hello")).unwrap(),
         "old-version\n"
     );
-    ok(run(&dir, &["rollback", "hello"]));
+    ok(run(&dir, &["rollback", "--yes", "hello"]));
     assert_eq!(
         fs::read_to_string(dir.join("root/usr/share/hello")).unwrap(),
         "new-version\n"

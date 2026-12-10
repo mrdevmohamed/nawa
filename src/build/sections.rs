@@ -80,8 +80,9 @@ pub(crate) fn run_section(
     sandbox_cfg: Option<&SandboxCfg>,
     opts: &BuildOpts,
 ) -> Result<()> {
+    let started = std::time::Instant::now();
     let expanded = rec.expand(script, ctx);
-    crate::nawa_info!(
+    crate::nawa_verbose!(
         "[{}] running {} (isolation: {})",
         rec.id(),
         label,
@@ -146,7 +147,9 @@ pub(crate) fn run_section(
             break;
         }
         log.write_all(&buf).context("write build section log")?;
-        {
+        // The full compiler output lives in the log; the console shows one
+        // line per section (below) unless --verbose streams it live.
+        if crate::nawa_is_verbose!() {
             let mut out = std::io::stdout().lock();
             // A closed stdout (e.g. piped to `head`) must not fail the build.
             let _ = out.write_all(&buf);
@@ -168,6 +171,12 @@ pub(crate) fn run_section(
             tail.into_iter().collect::<Vec<_>>().join("\n")
         );
     }
+    crate::nawa_info!(
+        "[{}] {} … ok ({})",
+        rec.id(),
+        label,
+        crate::adapters::humanize::format_duration(started.elapsed().as_secs())
+    );
     Ok(())
 }
 
@@ -211,7 +220,9 @@ pub(crate) fn run_sections(
                         sandbox_cfg,
                         opts,
                     ) {
-                        crate::nawa_warn!("check failed for {} (continuing): {e:#}", rec.id());
+                        crate::nawa_warn_chain!(
+                            e.context(format!("check failed for {} (continuing)", rec.id()))
+                        );
                     }
                     continue;
                 }

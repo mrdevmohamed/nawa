@@ -30,8 +30,8 @@ pub(crate) fn layer_cache_dir(opts: &BuildOpts) -> Option<PathBuf> {
     match created {
         Ok(()) => Some(dir),
         Err(e) => {
-            eprintln!(
-                "nawa: closure: note: layer cache {} unusable ({e}) — \
+            crate::nawa_note_stderr!(
+                "closure: layer cache {} unusable ({e}) — \
                  using extract-per-build assembly",
                 dir.display()
             );
@@ -51,8 +51,8 @@ pub(crate) fn layer_paths_are_mountable(
     let bad = |p: &Path, what: &str| -> bool {
         let s = p.to_string_lossy();
         if s.contains(',') || s.contains(':') {
-            eprintln!(
-                "nawa: closure: note: {what} {} contains ',' or ':' — \
+            crate::nawa_note_stderr!(
+                "closure: {what} {} contains ',' or ':' — \
                  overlayfs cannot express it; using extract-per-build assembly",
                 p.display()
             );
@@ -207,8 +207,8 @@ pub(crate) fn prepare_sandbox(
         writable_paths: Vec::new(),
     };
     if rec.sandbox.network && !opts.allow_network {
-        eprintln!(
-            "nawa: sandbox: recipe {} requests [sandbox] network = true; ignored \
+        crate::nawa_note_stderr!(
+            "sandbox: recipe {} requests [sandbox] network = true; ignored \
              (pass --allow-network to permit it, the archive records impure = network)",
             rec.id()
         );

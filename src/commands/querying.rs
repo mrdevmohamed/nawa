@@ -32,7 +32,10 @@ pub(crate) fn cmd_search(ctx: &Ctx, term: &str, glob: bool) -> Result<()> {
         };
         println!(
             "{mark} {} {}  {}",
-            pal.name(&format!("{nl:<24}")),
+            pal.name(&format!(
+                "{:<24}",
+                crate::presentation::table::truncate(&nl, 24)
+            )),
             pal.ver(&format!(
                 "{:<12}",
                 format!("{}-{}", rec.package.version, rec.package.rel)
@@ -41,11 +44,7 @@ pub(crate) fn cmd_search(ctx: &Ctx, term: &str, glob: bool) -> Result<()> {
         );
     }
     if hits == 0 {
-        crate::nawa_info_stderr!(
-            "{} no recipes match {term:?} in {}",
-            pal.warn("note:"),
-            ctx.recipes.display()
-        );
+        crate::nawa_note_stderr!("no recipes match {term:?} in {}", ctx.recipes.display());
         std::process::exit(1);
     }
     Ok(())
@@ -160,7 +159,10 @@ pub(crate) fn cmd_why(ctx: &Ctx, name: &str, tree: bool) -> Result<()> {
     if dependents.is_empty() {
         println!("  nothing installed depends on it");
     } else {
-        println!("  required by {} installed package(s):", dependents.len());
+        println!(
+            "  required by {}:",
+            crate::presentation::humanize::plural(dependents.len(), "installed package")
+        );
         for d in &dependents {
             println!("    {}", pal.name(d));
         }
@@ -283,15 +285,15 @@ pub(crate) fn cmd_query(
         return Ok(());
     }
     let needle = pattern.map(|p| p.to_lowercase());
-    if pal.enabled() {
-        println!(
-            "{} {} {} {}",
-            pal.header(&format!("{:<24}", "PACKAGE")),
-            pal.header(&format!("{:<12}", "VERSION")),
-            pal.header(&format!("{:<6}", "REL")),
-            pal.header("REASON"),
-        );
-    }
+    // the header is always printed; Palette degrades to plain text when
+    // colors are off, so there is no separate piped-output path
+    println!(
+        "{} {} {} {}",
+        pal.header(&format!("{:<24}", "PACKAGE")),
+        pal.header(&format!("{:<12}", "VERSION")),
+        pal.header(&format!("{:<6}", "REL")),
+        pal.header("REASON"),
+    );
     let mut shown = 0usize;
     for p in pkgs {
         if let Some(n) = &needle {
@@ -305,20 +307,16 @@ pub(crate) fn cmd_query(
         } else {
             pal.dim(&p.reason)
         };
-        if pal.enabled() {
-            println!(
-                "{} {} {} {}",
-                pal.name(&format!("{:<24}", p.name)),
-                pal.ver(&format!("{:<12}", p.version)),
-                pal.dim(&format!("rel-{:<3}", p.rel)),
-                reason,
-            );
-        } else {
-            println!(
-                "{:<24} {:<12} rel-{:<3} {}",
-                p.name, p.version, p.rel, p.reason
-            );
-        }
+        println!(
+            "{} {} {} {}",
+            pal.name(&format!(
+                "{:<24}",
+                crate::presentation::table::truncate(&p.name, 24)
+            )),
+            pal.ver(&format!("{:<12}", p.version)),
+            pal.dim(&format!("rel-{:<3}", p.rel)),
+            reason,
+        );
     }
     if shown == 0 {
         crate::nawa_info_stderr!(
@@ -407,8 +405,8 @@ pub(crate) fn cmd_revdep(
             return Ok(());
         }
         bail!(
-            "broken links found in {} package(s){unowned_note}",
-            rep.packages.len()
+            "broken links found in {}{unowned_note}",
+            crate::presentation::humanize::plural(rep.packages.len(), "package")
         );
     }
 
@@ -422,22 +420,25 @@ pub(crate) fn cmd_revdep(
         print!("{}", fmt_revdep_pkg(&pal, &rep.unowned, &sug));
     }
     if rep.unparseable > 0 {
-        println!(
-            "{} {} ELF file(s) could not be parsed",
-            pal.warn("warning:"),
-            rep.unparseable
+        crate::nawa_warn!(
+            "{} could not be parsed",
+            crate::presentation::humanize::plural(rep.unparseable, "ELF file")
         );
     }
     let extra = if rep.unowned_checked {
-        format!(" + {} unowned file(s)", rep.unowned_files)
+        format!(
+            " + {}",
+            crate::presentation::humanize::plural(rep.unowned_files, "unowned file")
+        )
     } else {
         String::new()
     };
     println!(
         "{}",
         pal.dim(&format!(
-            "scanned {} ELF file(s) in {} package(s){extra}",
-            rep.elf_files, rep.scanned_packages
+            "scanned {} in {}{extra}",
+            crate::presentation::humanize::plural(rep.elf_files, "ELF file"),
+            crate::presentation::humanize::plural(rep.scanned_packages, "package")
         ))
     );
     if rep.is_clean() {
@@ -449,8 +450,8 @@ pub(crate) fn cmd_revdep(
         println!("packages to rebuild: {}", broken.join(" "));
     }
     bail!(
-        "broken links found in {} package(s){unowned_note}",
-        rep.packages.len()
+        "broken links found in {}{unowned_note}",
+        crate::presentation::humanize::plural(rep.packages.len(), "package")
     )
 }
 
@@ -500,11 +501,14 @@ fn fmt_provider(p: &revdep::Provider) -> String {
 }
 
 /// After install / update / remove: re-check what the change can have broken
-/// (the packages themselves and everything that depends on them) and warn on
-/// stderr. Never fails the command; `NAWA_NO_REVDEP=1` turns it off.
-pub(crate) fn warn_revdep(ctx: &Ctx, changed: &[String]) {
+/// (the packages themselves and everything that depends on them). Returns a
+/// one-line note for the caller's summary when something is broken, or `None`
+/// when clean — a successful command ends on its summary, not on a warning.
+/// The per-package detail prints only at `--verbose`. Never fails the
+/// command; `NAWA_NO_REVDEP=1` turns it off.
+pub(crate) fn revdep_note(ctx: &Ctx, changed: &[String]) -> Option<String> {
     if std::env::var("NAWA_NO_REVDEP").is_ok_and(|v| !v.is_empty() && v != "0") {
-        return;
+        return None;
     }
     let db = db::Db::new(&ctx.root);
     let opts = revdep::Options {
@@ -524,28 +528,33 @@ pub(crate) fn warn_revdep(ctx: &Ctx, changed: &[String]) {
     let rep = match checked {
         Ok(r) => r,
         Err(e) => {
-            crate::nawa_warn!("revdep check failed: {e:#}");
-            return;
+            crate::nawa_warn_chain!(e.context("revdep check failed"));
+            return None;
         }
     };
     if rep.is_clean() {
-        return;
-    }
-    let pal = Palette::auto(Stream::Stderr);
-    let none = revdep::Suggestions::new();
-    crate::nawa_info_stderr!(
-        "{} this change left broken shared-library links:",
-        pal.warn("warning:")
-    );
-    for (pkg, pr) in &rep.packages {
-        eprintln!("{}", pal.name(pkg));
-        eprint!("{}", fmt_revdep_pkg(&pal, pr, &none));
+        return None;
     }
     let pkgs: Vec<&str> = rep.packages.keys().map(|s| s.as_str()).collect();
-    crate::nawa_info_stderr!(
-        "details and fixes: nawa revdep {}   (silence: NAWA_NO_REVDEP=1)",
+    let note = format!(
+        " — {} have broken shared-library links, see `nawa revdep {}`",
+        crate::presentation::humanize::plural(pkgs.len(), "package"),
         pkgs.join(" ")
     );
+    if crate::presentation::output::is_verbose() {
+        let pal = Palette::auto(Stream::Stderr);
+        let none = revdep::Suggestions::new();
+        crate::nawa_warn!("this change left broken shared-library links:");
+        for (pkg, pr) in &rep.packages {
+            eprintln!("{}", pal.name(pkg));
+            eprint!("{}", fmt_revdep_pkg(&pal, pr, &none));
+        }
+        crate::nawa_info_stderr!(
+            "details and fixes: nawa revdep {}   (silence: NAWA_NO_REVDEP=1)",
+            pkgs.join(" ")
+        );
+    }
+    Some(note)
 }
 
 /// Every known package name: the recipes tree plus the local db. One bare

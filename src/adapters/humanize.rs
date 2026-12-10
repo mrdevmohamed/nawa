@@ -1,6 +1,6 @@
 //! Small human-readable formatters that are not presentation: pure
 //! functions over numbers, used by build/fetch/install reporting as well
-//! as the command layer. (The date/duration formatters stay in
+//! as the command layer. (The date formatters stay in
 //! `presentation::humanize`, whose only callers are commands.)
 
 /// Byte count in human units.
@@ -18,6 +18,25 @@ pub(crate) fn format_size(bytes: u64) -> String {
     }
 }
 
+/// "3m05s" / "1h02m" / "12s"
+pub(crate) fn format_duration(secs: u64) -> String {
+    match secs {
+        0..=59 => format!("{secs}s"),
+        60..=3599 => format!("{}m{:02}s", secs / 60, secs % 60),
+        _ => format!("{}h{:02}m", secs / 3600, (secs % 3600) / 60),
+    }
+}
+
+/// "1 package" / "3 packages" — user-facing counts never say `package(s)`.
+/// Only regular plurals (append `s`); use the full form for irregular ones.
+pub(crate) fn plural(n: usize, singular: &str) -> String {
+    if n == 1 {
+        format!("{n} {singular}")
+    } else {
+        format!("{n} {singular}s")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -29,5 +48,20 @@ mod tests {
         assert_eq!(format_size(2048), "2.0 KiB");
         assert_eq!(format_size(5 * 1024 * 1024), "5.0 MiB");
         assert_eq!(format_size(3 * 1024 * 1024 * 1024), "3.0 GiB");
+    }
+
+    #[test]
+    fn duration_formatting() {
+        assert_eq!(format_duration(0), "0s");
+        assert_eq!(format_duration(59), "59s");
+        assert_eq!(format_duration(185), "3m05s");
+        assert_eq!(format_duration(3720), "1h02m");
+    }
+
+    #[test]
+    fn plural_counts() {
+        assert_eq!(plural(0, "package"), "0 packages");
+        assert_eq!(plural(1, "package"), "1 package");
+        assert_eq!(plural(3, "package"), "3 packages");
     }
 }

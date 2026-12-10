@@ -374,7 +374,10 @@ fn run_fetch(s: &Path, args: &[&str], extra_env: &[(&str, &str)]) -> (String, St
 /// A `nawa build` invocation with the same env plumbing.
 fn run_build(s: &Path, args: &[&str], extra_env: &[(&str, &str)]) -> (String, String, bool) {
     let out = nawa()
+        // -v: the preseed test asserts on the built program's own output,
+        // which the build sections print — quiet builds only log it
         .args([
+            "-v",
             "--recipes",
             s.join("recipes").to_str().unwrap(),
             "--builddir",

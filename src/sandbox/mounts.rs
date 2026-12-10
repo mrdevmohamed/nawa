@@ -59,8 +59,8 @@ pub(crate) fn remount_ro(target: &str, spec: &SandboxSpec, what: &str) -> Result
         Ok(()) => Ok(()),
         Err(err) => {
             if spec.allow_degraded {
-                eprintln!(
-                    "nawa: sandbox: WARNING: cannot mark {what} read-only ({err}) — \
+                crate::nawa_warn!(
+                    "sandbox: cannot mark {what} read-only ({err}) — \
                      continuing WITHOUT read-only isolation (--allow-degraded)"
                 );
                 return Ok(());
@@ -670,8 +670,8 @@ pub(crate) fn fresh_proc_or_mask(spec: &SandboxSpec, at: &Path) -> Result<()> {
     };
     if let Err(err) = fresh_mount() {
         if spec.allow_degraded {
-            eprintln!(
-                "nawa: sandbox: WARNING: cannot mount a fresh /proc ({err}) — \
+            crate::nawa_warn!(
+                "sandbox: cannot mount a fresh /proc ({err}) — \
                  masking it instead; tools that read /proc may misbehave \
                  (--allow-degraded)"
             );
@@ -701,8 +701,8 @@ pub(crate) fn setup_sys(spec: &SandboxSpec, at: &Path) -> Result<()> {
         };
         if let Err(err) = sys_mount() {
             if spec.allow_degraded {
-                eprintln!(
-                    "nawa: sandbox: WARNING: cannot mount /sys read-only ({err}) — \
+                crate::nawa_warn!(
+                    "sandbox: cannot mount /sys read-only ({err}) — \
                      masking instead (--allow-degraded)"
                 );
                 return tmpfs_mask(&at.to_string_lossy());

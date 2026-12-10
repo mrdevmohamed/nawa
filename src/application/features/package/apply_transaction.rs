@@ -128,19 +128,26 @@ pub(crate) fn apply_transaction(
 
     let from_repo = count_repo(&sources, extras);
     (ui.info)(&format!(
-        "{total} package(s) to install into {} ({from_repo} from the repository, {} to build)",
+        "{} to install into {} ({from_repo} from the repository, {} to build)",
+        crate::adapters::humanize::plural(total, "package"),
         ctx.root.display(),
         total - from_repo
     ));
     (ui.show_plan)(&plan_view(plan, extras, &sources, sourcing));
     if request.dry_run {
-        (ui.info)("dry run — nothing was built or installed");
+        (ui.info)("dry run — nothing changed");
         return Ok(Applied::NothingToDo);
     }
     if sourcing.ask && from_repo == 0 {
-        (ui.info)(&format!("building all {total} package(s) from source"));
+        (ui.info)(&format!(
+            "building all {} from source",
+            crate::adapters::humanize::plural(total, "package")
+        ));
     }
-    (ui.confirm)(&format!("nawa: install {total} package(s)?"))?;
+    (ui.confirm)(&format!(
+        "nawa: install {}?",
+        crate::adapters::humanize::plural(total, "package")
+    ))?;
 
     let started = std::time::Instant::now();
     let order = ordered_steps(plan, extras.len());
@@ -152,10 +159,10 @@ pub(crate) fn apply_transaction(
                 let it = plan
                     .items
                     .get(*index)
-                    .context("internal: recipe step outside plan")?;
+                    .context("installation plan is inconsistent: recipe step outside plan — please report this as a bug")?;
                 let source_choice = sources
                     .get(*index)
-                    .context("internal: recipe source missing from plan")?;
+                    .context("installation plan is inconsistent: recipe source missing from plan — please report this as a bug")?;
                 let id = it.rec.id();
                 let (archive, index_sha256, signed_index) =
                     acquire(ctx, it, request, sourcing, source_choice, ui, n, total)?;
@@ -186,7 +193,7 @@ pub(crate) fn apply_transaction(
             plan::PlanStep::Binary(index) => (|| -> Result<()> {
                 let re = extras
                     .get(*index)
-                    .context("internal: binary step outside repository actions")?;
+                    .context("installation plan is inconsistent: binary step outside repository actions — please report this as a bug")?;
                 let what = format!("{}-{}-{}", re.name, re.version, re.rel);
                 (ui.info)(&format!(
                     "[{n}/{total}] fetching {what} from the repository"
@@ -194,7 +201,7 @@ pub(crate) fn apply_transaction(
                 let open = sourcing
                     .open
                     .as_ref()
-                    .context("internal: repository package without an open repository")?;
+                    .context("installation plan is inconsistent: repository package without an open repository — please report this as a bug")?;
                 let archive = upgrade::fetch_entry(&ctx.root, open, re, request.allow_unsigned)
                     .with_context(|| format!("[{n}/{total}] repository fetch of {what} failed"))?;
                 let signed_index = open.archive_auth == upgrade::ArchiveAuth::SignedIndexSha256;
@@ -228,8 +235,9 @@ pub(crate) fn apply_transaction(
         if let Err(error) = step_result {
             if position > 0 {
                 (ui.stderr_line)(&format!(
-                    "nawa: {position} of {total} package(s) were installed before this failure — \
-                     re-run the same command to continue (installed packages are skipped)"
+                    "nawa: {} were installed before this failure — \
+                     re-run the same command to continue (installed packages are skipped)",
+                    crate::adapters::humanize::plural(position, "package")
                 ));
             }
             return Err(error);
@@ -309,10 +317,9 @@ fn install_one(
     op: &mut transaction::OperationHandle,
     ui: &UserInteraction,
 ) -> Result<()> {
-    (ui.info)(&format!(
-        "[{}/{}] installing {}",
-        details.number, details.total, details.what
-    ));
+    // the completion line below (one line per package) replaces the old
+    // start line — a quiet install shows progress, not a running log
+    let started = std::time::Instant::now();
     let per_step_lock = lock::acquire(&ctx.root, lock::Mode::Exclusive)?;
     // keep the guard alive for the whole install
     let _held = per_step_lock;
@@ -574,6 +581,36 @@ fn install_one(
             details.number, details.total, details.what
         )
     })?;
+    let dur = crate::adapters::humanize::format_duration(started.elapsed().as_secs());
+    match action {
+        transaction::history::StepAction::Upgrade => {
+            let old = before
+                .as_ref()
+                .map(|e| format!("{}-{}", e.version, e.rel))
+                .unwrap_or_default();
+            let new = format!(
+                "{}-{}",
+                target.version.clone().unwrap_or_default(),
+                target.rel.unwrap_or(0)
+            );
+            (ui.info)(&format!(
+                "[{}/{}] upgrading {package} {old} -> {new} … ok ({dur})",
+                details.number, details.total
+            ));
+        }
+        transaction::history::StepAction::Reinstall => {
+            (ui.info)(&format!(
+                "[{}/{}] reinstalling {} … ok ({dur})",
+                details.number, details.total, details.what
+            ));
+        }
+        _ => {
+            (ui.info)(&format!(
+                "[{}/{}] installing {} … ok ({dur})",
+                details.number, details.total, details.what
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -1100,13 +1137,13 @@ mod tests {
         assert_eq!(
             recorder.infos()[0],
             format!(
-                "INFO 1 package(s) to install into {} (0 from the repository, 1 to build)",
+                "INFO 1 package to install into {} (0 from the repository, 1 to build)",
                 ctx.root.display()
             )
         );
         assert_eq!(
             recorder.infos()[1],
-            "INFO dry run — nothing was built or installed".to_string()
+            "INFO dry run — nothing changed".to_string()
         );
         assert_eq!(
             recorder.of("SHOW "),
@@ -1133,7 +1170,7 @@ mod tests {
         assert!(recorder.find("SHOW").is_some());
         assert_eq!(
             recorder.of("CONFIRM "),
-            ["CONFIRM nawa: install 1 package(s)?".to_string()]
+            ["CONFIRM nawa: install 1 package?".to_string()]
         );
         assert!(recorder.find("installing").is_none());
         assert!(recorder.builds.borrow().is_empty());
@@ -1191,7 +1228,7 @@ mod tests {
         assert_eq!(*recorder.builds.borrow(), vec![("curl".to_string(), 1, 1)]);
         assert_eq!(
             recorder.infos()[1],
-            "INFO building all 1 package(s) from source".to_string()
+            "INFO building all 1 package from source".to_string()
         );
         assert!(!recorder.infos().iter().any(|l| l.contains("fetching")));
     }

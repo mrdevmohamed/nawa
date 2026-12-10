@@ -11,8 +11,15 @@ Run nawa --help or nawa COMMAND --help for the exact options supported by the in
 | --builddir PATH | Scratch and build directory. Defaults to build. |
 | --profiles PATH | Architecture-specific profile directory. Defaults to profiles. |
 | --jobs N | Build parallelism; otherwise use the profile setting or CPU count. |
+| --quiet, -q | Only errors and the one-line summary: no per-package or per-section progress. Conflicts with --verbose. |
+| --verbose, -v | Show timings, cache decisions, full paths and hashes, and per-section compiler output as it runs. `NAWA_VERBOSE=1` is the same switch as an environment variable. |
 
 The corresponding environment variables and configuration-file settings are documented in [Configuration](configuration.md).
+
+## Output and exit codes
+
+- Builds print one line per section and installs/upgrades print one line per package (`[n/total] … ok (12s)`), then a single summary line. Compiler output goes to the per-section log (named in failure messages) and streams live only with --verbose.
+- A pattern lookup with no match (`nawa search`, `nawa query PATTERN`) exits 1 and reports on stderr; a state report with nothing to do (`nawa outdated`, `nawa update`, `nawa upgrade` with nothing to upgrade) exits 0 and says so on stdout. Other failures exit 1 with the error chain on stderr.
 
 ## Build and install
 
@@ -26,7 +33,7 @@ The corresponding environment variables and configuration-file settings are docu
 | nawa upgrade | Upgrade installed packages from a configured binary repository. |
 | nawa remove NAME | Remove an installed package. |
 | nawa autoremove | Remove dependencies that are no longer needed. |
-| nawa rollback NAME | Restore a package version recorded in its rollback state. |
+| nawa rollback NAME | Restore a package version recorded in its rollback state. Asks for confirmation unless --yes; --dry-run (or -n) shows what would be rolled back and changes nothing. |
 
 Useful build options:
 
