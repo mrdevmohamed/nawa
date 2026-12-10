@@ -53,8 +53,8 @@ pub(crate) fn validate_index_freshness(
     // every later genuine index.
     let future = gen > now;
     if future {
-        eprintln!(
-            "nawa: warning: repository index timestamp is ahead of this system's clock; \
+        crate::nawa_warn!(
+            "repository index timestamp is ahead of this system's clock; \
              check the system clock (the index is used, but not recorded as newest seen)"
         );
     }

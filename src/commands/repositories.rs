@@ -49,8 +49,8 @@ pub(crate) fn effective(cfg: &Config) -> Result<Vec<RepoConfig>> {
     let entries = parse_file_entries(cfg)?;
     if !entries.is_empty() {
         if cfg.repo.is_some() {
-            eprintln!(
-                "nawa: note: both `repo` and [[repositories]] are configured — \
+            crate::nawa_note_stderr!(
+                "both `repo` and [[repositories]] are configured — \
                  the explicit repository list wins"
             );
         }
