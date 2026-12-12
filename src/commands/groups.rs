@@ -56,6 +56,35 @@ fn open_group_catalog(
     Ok((catalog, definition_revision, source_repository))
 }
 
+/// One available group as machine-API JSON (`group list --available
+/// --json`, schema 1). The optional bilingual fields (`name_en`,
+/// `description_en`, `name_ar`, `description_ar`) are emitted only when
+/// the catalog declares them — omitted, never `null`, when absent, the
+/// same omit-if-absent convention as the serde structs'
+/// `skip_serializing_if = "Option::is_none"`. Consumers fall back to
+/// `name`/`description`.
+fn available_group_json(g: &groups::GroupDefinition, installed: bool) -> Value {
+    let mut obj = serde_json::Map::new();
+    obj.insert("id".to_string(), json!(g.id));
+    obj.insert("name".to_string(), json!(g.name));
+    obj.insert("description".to_string(), json!(g.description));
+    for (key, value) in [
+        ("name_en", &g.name_en),
+        ("description_en", &g.description_en),
+        ("name_ar", &g.name_ar),
+        ("description_ar", &g.description_ar),
+    ] {
+        if let Some(value) = value {
+            obj.insert(key.to_string(), json!(value));
+        }
+    }
+    obj.insert("installed".to_string(), json!(installed));
+    obj.insert("mandatory".to_string(), json!(g.mandatory));
+    obj.insert("default".to_string(), json!(g.default));
+    obj.insert("optional".to_string(), json!(g.optional));
+    Value::Object(obj)
+}
+
 pub(crate) fn cmd_group_list(ctx: &Ctx, available: bool, json_out: bool) -> Result<()> {
     let installed = groups::membership::load_all(&ctx.root)?;
 
@@ -74,17 +103,7 @@ pub(crate) fn cmd_group_list(ctx: &Ctx, available: bool, json_out: bool) -> Resu
                     catalog
                         .groups
                         .iter()
-                        .map(|g| {
-                            json!({
-                                "id": g.id,
-                                "name": g.name,
-                                "description": g.description,
-                                "installed": installed_ids.contains(g.id.as_str()),
-                                "mandatory": g.mandatory,
-                                "default": g.default,
-                                "optional": g.optional,
-                            })
-                        })
+                        .map(|g| available_group_json(g, installed_ids.contains(g.id.as_str())))
                         .collect(),
                 ),
             );
@@ -390,5 +409,75 @@ pub(crate) fn cmd_group_remove(ctx: &Ctx, id: &str, yes: bool) -> Result<()> {
             );
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn definition(bilingual: bool) -> groups::GroupDefinition {
+        let raw = if bilingual {
+            r#"
+[[group]]
+schema = 1
+id = "dev"
+name = "Development"
+description = "Compilers and build tools"
+name_en = "Development"
+description_en = "Compilers and build tools"
+name_ar = "التطوير"
+description_ar = "المترجمات وأدوات البناء"
+mandatory = ["git"]
+default = ["cmake"]
+optional = ["gdb"]
+"#
+        } else {
+            r#"
+[[group]]
+schema = 1
+id = "dev"
+name = "Development"
+description = "Compilers and build tools"
+mandatory = ["git"]
+default = ["cmake"]
+optional = ["gdb"]
+"#
+        };
+        groups::GroupCatalog::from_toml(raw)
+            .unwrap()
+            .groups
+            .into_iter()
+            .next()
+            .unwrap()
+    }
+
+    #[test]
+    fn available_group_json_emits_bilingual_fields_when_present() {
+        let value = available_group_json(&definition(true), true);
+        assert_eq!(value["id"], "dev");
+        assert_eq!(value["name"], "Development");
+        assert_eq!(value["description"], "Compilers and build tools");
+        assert_eq!(value["name_en"], "Development");
+        assert_eq!(value["description_en"], "Compilers and build tools");
+        assert_eq!(value["name_ar"], "التطوير");
+        assert_eq!(value["description_ar"], "المترجمات وأدوات البناء");
+        assert_eq!(value["installed"], true);
+        assert_eq!(value["mandatory"], json!(["git"]));
+        assert_eq!(value["default"], json!(["cmake"]));
+        assert_eq!(value["optional"], json!(["gdb"]));
+    }
+
+    #[test]
+    fn available_group_json_omits_bilingual_fields_when_absent() {
+        // Old catalogs (no bilingual fields) keep the exact pre-existing
+        // shape: the fields are omitted, not emitted as null.
+        let value = available_group_json(&definition(false), false);
+        let obj = value.as_object().unwrap();
+        for key in ["name_en", "description_en", "name_ar", "description_ar"] {
+            assert!(!obj.contains_key(key), "{key} must be omitted, got {value}");
+        }
+        assert_eq!(value["name"], "Development");
+        assert_eq!(value["installed"], false);
     }
 }

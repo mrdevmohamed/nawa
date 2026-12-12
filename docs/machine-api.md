@@ -92,7 +92,24 @@ One result per enabled repository that has the package:
 Installed groups by default (`id`, `installed: true`, `installed_at`,
 `source_repository`, `packages`). With `--available`, every group the
 repository's signed catalog publishes: `id`, `name`, `description`,
-`installed` (boolean), `mandatory`, `default`, `optional`.
+`installed` (boolean), `mandatory`, `default`, `optional`, plus the
+optional bilingual fields `name_en`, `description_en`, `name_ar` and
+`description_ar` when the catalog's `groups.toml` declares them. The
+bilingual fields are additive within schema 1 and are **omitted**
+(never `null`) when the catalog does not declare them, so a consumer
+falls back to `name`/`description` for any missing localization:
+
+```json
+{"schema":1,"command":"group list","groups":[
+  {"id":"dev","name":"Development",
+   "description":"Compilers and build tools",
+   "name_en":"Development",
+   "description_en":"Compilers and build tools",
+   "name_ar":"التطوير",
+   "description_ar":"المترجمات وأدوات البناء",
+   "installed":false,"mandatory":["git"],"default":["cmake"],
+   "optional":["gdb"]}]}
+```
 
 ### `nawa group info ID --json`
 

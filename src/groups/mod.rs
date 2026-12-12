@@ -28,14 +28,30 @@ pub(crate) fn validate_group_id(id: &str) -> Result<()> {
 /// One published group definition (authenticated through the repository
 /// index reference, roadmap §9.2). Constructed by the group command layer
 /// (Phase 5 CLI).
-#[allow(dead_code)] // `description` is a serde format field: parsed, never read in-process
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct GroupDefinition {
     pub schema: u32,
     pub id: String,
     pub name: String,
     #[serde(default)]
     pub description: String,
+    /// Optional localized display name (English). Absent in catalogs that
+    /// predate the bilingual fields; consumers fall back to `name`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_en: Option<String>,
+    /// Optional localized description (English); falls back to
+    /// `description` when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description_en: Option<String>,
+    /// Optional localized display name (Arabic); falls back to `name`
+    /// when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_ar: Option<String>,
+    /// Optional localized description (Arabic); falls back to
+    /// `description` when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description_ar: Option<String>,
     /// Required by the group definition.
     #[serde(default)]
     pub mandatory: Vec<String>,
@@ -107,6 +123,7 @@ impl GroupDefinition {
 
 /// A repository-published catalog containing one [[group]] table per group.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct GroupCatalog {
     #[serde(rename = "group", default)]
     pub groups: Vec<GroupDefinition>,
@@ -207,6 +224,10 @@ optional = ["gdb", "ninja"]
             id: "mix".into(),
             name: "Mixed".into(),
             description: String::new(),
+            name_en: None,
+            description_en: None,
+            name_ar: None,
+            description_ar: None,
             mandatory: vec!["gcc".into()],
             default: vec!["gcc".into(), "git".into()],
             optional: vec!["git".into()],
@@ -220,5 +241,62 @@ optional = ["gdb", "ninja"]
             g.effective_packages(true),
             vec!["gcc".to_string(), "git".to_string()]
         );
+    }
+
+    #[test]
+    fn bilingual_fields_parse_and_are_optional() {
+        // Catalog with all four bilingual fields.
+        let raw = r#"
+[[group]]
+schema = 1
+id = "dev"
+name = "Development"
+description = "Compilers and build tools"
+name_en = "Development"
+description_en = "Compilers and build tools"
+name_ar = "التطوير"
+description_ar = "المترجمات وأدوات البناء"
+mandatory = ["git"]
+"#;
+        let catalog = GroupCatalog::from_toml(raw).unwrap();
+        let g = catalog.find("dev").unwrap();
+        assert_eq!(g.name_en.as_deref(), Some("Development"));
+        assert_eq!(
+            g.description_en.as_deref(),
+            Some("Compilers and build tools")
+        );
+        assert_eq!(g.name_ar.as_deref(), Some("التطوير"));
+        assert_eq!(g.description_ar.as_deref(), Some("المترجمات وأدوات البناء"));
+
+        // Partial localization is fine too.
+        let partial = raw.replace("name_en = \"Development\"\n", "");
+        let catalog = GroupCatalog::from_toml(&partial).unwrap();
+        let g = catalog.find("dev").unwrap();
+        assert_eq!(g.name_en, None);
+        assert_eq!(g.name_ar.as_deref(), Some("التطوير"));
+
+        // An old catalog without any bilingual fields still parses, with
+        // every localized field absent.
+        let old = r#"
+[[group]]
+schema = 1
+id = "dev"
+name = "Development"
+description = "Compilers and build tools"
+mandatory = ["git"]
+"#;
+        let catalog = GroupCatalog::from_toml(old).unwrap();
+        let g = catalog.find("dev").unwrap();
+        assert_eq!(g.name_en, None);
+        assert_eq!(g.description_en, None);
+        assert_eq!(g.name_ar, None);
+        assert_eq!(g.description_ar, None);
+
+        // Truly unknown fields stay rejected (deny_unknown_fields), so a
+        // typo like `name_enn` is a parse error, not silently dropped.
+        let typo = raw.replace("name_en", "name_enn");
+        assert!(GroupCatalog::from_toml(&typo).is_err());
+        let unknown_top = format!("bogus = 1\n{old}");
+        assert!(GroupCatalog::from_toml(&unknown_top).is_err());
     }
 }
