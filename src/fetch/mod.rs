@@ -43,11 +43,11 @@ pub(crate) mod snapshot;
 // ---- public re-exports (preserving the pre-split API) --------------------
 pub(crate) use crate::adapters::checksum::{sha256_of_file, verify_sha256};
 #[cfg(test)]
-pub(crate) use cache::{candidate_urls, candidate_urls_with, unique_part_path};
+pub(crate) use cache::{candidate_urls, candidate_urls_with};
 pub(crate) use cache::{
     digest_cache_dir, download_cached, download_cached_with_mirrors, download_content_addressed,
     ensure_writable_dir, lock_digest_entry, remote_cache_dir, resolve_remote_cache_dir,
-    system_recipes_cache_dir, user_recipes_cache_dir, user_recipes_cache_root,
+    system_recipes_cache_dir, unique_part_path, user_recipes_cache_dir, user_recipes_cache_root,
     user_remote_cache_dir, user_remote_cache_root, RemoteCacheAccess, RepoRef,
 };
 #[cfg(test)]
