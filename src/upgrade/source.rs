@@ -184,28 +184,35 @@ fn refresh_remote_index(url: &str, cache: &Path) -> Result<bool> {
     if !index_path.exists() {
         crate::nawa_info!("fetching index from {index_url}");
         // land in a .part file first: an interrupted transfer must not
-        // leave a truncated index.toml behind as the "cached" copy
-        let part = cache.join("index.toml.part");
+        // leave a truncated index.toml behind as the "cached" copy.
+        // The part name is unique per process: concurrent readers (the
+        // store spawns `group list` and `outdated --from repo` together)
+        // refresh the same cache, and a shared part file let one process
+        // rename/remove the other's transfer mid-flight (os error 2).
+        let part = fetch::unique_part_path(&index_path);
         fetch::download(&index_url, &part)?;
-        std::fs::rename(&part, &index_path)?;
+        std::fs::rename(&part, &index_path)
+            .with_context(|| format!("activate refreshed index {}", index_path.display()))?;
         return Ok(false);
     }
 
-    match fetch::download_opt(&index_url, &cache.join("index.toml.part")) {
+    let part = fetch::unique_part_path(&index_path);
+    match fetch::download_opt(&index_url, &part) {
         Ok(true) => {
-            std::fs::rename(cache.join("index.toml.part"), &index_path)?;
+            std::fs::rename(&part, &index_path)
+                .with_context(|| format!("activate refreshed index {}", index_path.display()))?;
             Ok(false)
         }
         Ok(false) => bail!("remote index not available (HTTP error): {index_url}"),
         Err(e)
             if crate::presentation::diag::has_io_kind(&e, std::io::ErrorKind::PermissionDenied) =>
         {
-            crate::adapters::pathutil::remove_file_quietly(cache.join("index.toml.part"));
+            crate::adapters::pathutil::remove_file_quietly(&part);
             crate::nawa_warn!("repository cache is not writable; using cached index");
             Ok(true)
         }
         Err(e) => {
-            crate::adapters::pathutil::remove_file_quietly(cache.join("index.toml.part"));
+            crate::adapters::pathutil::remove_file_quietly(&part);
             crate::nawa_warn!(
                 "cannot reach {url} ({}); using cached index",
                 e.root_cause()
@@ -224,7 +231,8 @@ fn refresh_remote_signature(
     index_refresh_unavailable: bool,
 ) -> Result<()> {
     let sig_path = sign::sig_path_for(&cache.join("index.toml"));
-    let sig_part = cache.join("index.toml.sig.part");
+    // unique per process, like the index part (concurrent refreshers)
+    let sig_part = fetch::unique_part_path(&sig_path);
     match fetch::download_opt(&format!("{url}/index.toml.sig"), &sig_part) {
         Ok(true) => {
             std::fs::rename(&sig_part, &sig_path)?;
@@ -396,10 +404,7 @@ pub(crate) fn fetch_entry(
             if open.archive_auth == ArchiveAuth::DetachedSignature {
                 // Legacy repositories still require the per-archive sidecar.
                 let sig_dest = sign::sig_path_for(&dest);
-                let sig_part = sig_dest.with_file_name(format!(
-                    "{}.part",
-                    sig_dest.file_name().unwrap_or_default().to_string_lossy()
-                ));
+                let sig_part = fetch::unique_part_path(&sig_dest);
                 match fetch::download_opt(&format!("{url}/{}.sig", re.file), &sig_part) {
                     Ok(true) => {
                         std::fs::rename(&sig_part, &sig_dest)

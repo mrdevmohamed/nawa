@@ -2,6 +2,16 @@
 
 ## Unreleased — machine API (`--json`) for the Faseela store
 
+- Concurrent read commands refreshing the same repository cache no
+  longer break each other: the index/signature refresh (and the
+  freshness marker, archive signature and sync revision writes) used
+  fixed `.part` transfer names, so parallel processes — the store
+  spawns `group list --available` and `outdated --from repo`
+  together at startup — could rename/remove each other's transfer
+  mid-flight and fail with a bare `No such file or directory
+  (os error 2)`. Transfer names are now unique per process, as
+  archive downloads already were.
+
 - `search`, `info` and friends now work on a fresh system with no
   synced recipe tree: the configured tree
   (`/usr/share/nawa/recipes`) is populated only by privileged

@@ -77,7 +77,7 @@ pub(crate) fn sync(root: &Path, repo_ref: &RepoRef, dest: &Path, opts: &SyncOpts
     if let Some(dir) = rev_path.parent() {
         create_managed_dirs(dir).with_context(|| format!("create {}", dir.display()))?;
     }
-    let tmp = rev_path.with_extension("rev.part");
+    let tmp = fetch::unique_part_path(&rev_path);
     std::fs::write(&tmp, format!("{}\n", rec.rev))?;
     std::fs::rename(&tmp, &rev_path)?;
     crate::nawa_success!(

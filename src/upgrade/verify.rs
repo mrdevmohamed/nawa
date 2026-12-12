@@ -4,6 +4,7 @@ use anyhow::{bail, Result};
 use std::path::Path;
 
 use crate::adapters::sign;
+use crate::fetch;
 use crate::repo;
 
 pub(crate) fn require_trust_for_remote(root: &Path, url: &str, allow_unsigned: bool) -> Result<()> {
@@ -72,7 +73,7 @@ pub(crate) fn validate_index_freshness(
         // Best effort, as before: failing to record the marker must not fail
         // the upgrade. The write is atomic so a crash cannot leave a torn file.
         if authenticated && !future && persist_seen {
-            let part = seen_path.with_extension("seen.part");
+            let part = fetch::unique_part_path(&seen_path);
             let recorded = std::fs::write(&part, gen.to_string())
                 .and_then(|()| std::fs::rename(&part, &seen_path));
             if recorded.is_err() {
