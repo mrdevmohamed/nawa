@@ -29,7 +29,7 @@ use crate::presentation::humanize::format_duration;
 use crate::presentation::json;
 use crate::suggest;
 use crate::transaction;
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::path::PathBuf;
