@@ -19,7 +19,7 @@ use crate::adapters::db::Db;
 #[cfg(test)]
 use crate::adapters::sign;
 use crate::domain::package::version::vercmp;
-use crate::fetch::RepoRef;
+use crate::fetch::{RemoteCacheAccess, RepoRef};
 use crate::install;
 use crate::recipe;
 use crate::repo;
@@ -60,7 +60,21 @@ fn upgrade_inner(
     recipes: &Path,
     opts: &UpgradeOpts,
 ) -> Result<()> {
-    let open = open_repo(root, repo_ref, opts.allow_unsigned, opts.force)?;
+    // A dry-run plan is a read: it may use the per-user cache when the
+    // system cache is root-owned. Applying stays on the system cache
+    // (the store re-runs apply privileged, where root ignores user cache).
+    let cache_access = if opts.dry_run {
+        RemoteCacheAccess::UserFallback
+    } else {
+        RemoteCacheAccess::SystemOnly
+    };
+    let open = open_repo(
+        root,
+        repo_ref,
+        opts.allow_unsigned,
+        opts.force,
+        cache_access,
+    )?;
     let plan = build_plan(root, &open.index, recipes, &opts.names)?;
 
     if plan.upgrades.is_empty() && !plan.assessment.blocked() {
@@ -114,7 +128,13 @@ pub(crate) struct RepoOutdated {
 /// name. This is the candidate list `nawa upgrade` starts from, without
 /// dependency resolution — a read-only report.
 pub(crate) fn repo_outdated(root: &Path, repo_ref: &RepoRef) -> Result<Vec<RepoOutdated>> {
-    let open = open_repo(root, repo_ref, false, false)?;
+    let open = open_repo(
+        root,
+        repo_ref,
+        false,
+        false,
+        RemoteCacheAccess::UserFallback,
+    )?;
     let mut out: Vec<RepoOutdated> = Vec::new();
     for entry in Db::new(root).installed()? {
         let Some(re) = open.index.find(&entry.name) else {
@@ -720,7 +740,13 @@ mod tests {
         let (secret, _public) = crate::adapters::sign::keygen(&base.join("publisher")).unwrap();
         crate::adapters::sign::sign(&index_path, &secret).unwrap();
 
-        let err = match open_repo(&root, &RepoRef::Local(repo_dir), true, false) {
+        let err = match open_repo(
+            &root,
+            &RepoRef::Local(repo_dir),
+            true,
+            false,
+            RemoteCacheAccess::SystemOnly,
+        ) {
             Ok(_) => panic!("untrusted distributed index must be rejected"),
             Err(err) => err,
         };

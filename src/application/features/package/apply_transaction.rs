@@ -797,6 +797,7 @@ mod tests {
             index_signature: None,
             signer_public: None,
             groups: None,
+            cache_access: crate::fetch::RemoteCacheAccess::SystemOnly,
         }
     }
 

@@ -2,6 +2,18 @@
 
 ## Unreleased — machine API (`--json`) for the Faseela store
 
+- Read-only commands no longer need a writable system cache: when
+  `<root>/var/cache/nawa/remote/` is root-owned or absent (a fresh
+  system), `group list --available`, `outdated --from repo`,
+  `repoquery`, `makecache` and dry-run install/update/upgrade/group
+  plans cache repository metadata under the per-user cache
+  (`$XDG_CACHE_HOME/nawa/remote/`, else `~/.cache/nawa/remote/`)
+  instead of failing with `Permission denied`. Signature, freshness
+  and digest verification are identical in both locations; privileged
+  applies keep using the system cache and root never reads the
+  user-writable cache. `nawa clean metadata` also sweeps the per-user
+  cache for unprivileged callers.
+
 - `--json` on `search`, `info`, `query`, `outdated`, `repoquery`,
   `group list`/`info` and the `install`/`update`/`group install`/
   `upgrade`/`remove` plans: exactly one JSON document on stdout

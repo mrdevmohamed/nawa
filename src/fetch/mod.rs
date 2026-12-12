@@ -46,7 +46,8 @@ pub(crate) use crate::adapters::checksum::{sha256_of_file, verify_sha256};
 pub(crate) use cache::{candidate_urls, candidate_urls_with, unique_part_path};
 pub(crate) use cache::{
     digest_cache_dir, download_cached, download_cached_with_mirrors, download_content_addressed,
-    lock_digest_entry, remote_cache_dir, RepoRef,
+    lock_digest_entry, remote_cache_dir, resolve_remote_cache_dir, user_remote_cache_dir,
+    user_remote_cache_root, RemoteCacheAccess, RepoRef,
 };
 #[cfg(test)]
 pub(crate) use extract::SourceFormat;

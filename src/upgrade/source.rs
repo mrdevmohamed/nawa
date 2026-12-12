@@ -10,7 +10,7 @@ use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
 
 use crate::adapters::sign;
-use crate::fetch::{self, RepoRef};
+use crate::fetch::{self, RemoteCacheAccess, RepoRef};
 use crate::repo;
 
 use super::verify::{
@@ -47,6 +47,9 @@ pub(crate) struct OpenRepo {
     pub signer_public: Option<Vec<u8>>,
     /// Parsed catalog whose exact bytes match the signed index digest.
     pub groups: Option<crate::groups::GroupCatalog>,
+    /// Which cache location this repository was materialized into; archive
+    /// fetches for distributed repositories resolve under the same access.
+    pub cache_access: RemoteCacheAccess,
 }
 
 impl OpenRepo {
@@ -76,8 +79,10 @@ pub(crate) fn open_repo(
     repo_ref: &RepoRef,
     allow_unsigned: bool,
     force: bool,
+    cache_access: RemoteCacheAccess,
 ) -> Result<OpenRepo> {
-    let (repo_dir, base_url) = materialize_repository(root, repo_ref, allow_unsigned)?;
+    let (repo_dir, base_url) =
+        materialize_repository(root, repo_ref, allow_unsigned, cache_access)?;
 
     let remote = base_url.is_some();
     open_repo_dir(
@@ -85,9 +90,9 @@ pub(crate) fn open_repo(
         repo_dir,
         base_url,
         remote,
-        true,
         allow_unsigned,
         force,
+        cache_access,
     )
 }
 
@@ -98,9 +103,9 @@ fn open_repo_dir(
     repo_dir: PathBuf,
     base_url: Option<String>,
     remote: bool,
-    persist_seen: bool,
     allow_unsigned: bool,
     force: bool,
+    cache_access: RemoteCacheAccess,
 ) -> Result<OpenRepo> {
     let index_path = repo_dir.join("index.toml");
     // Read once: parsing and signature verification must consume identical bytes.
@@ -112,13 +117,7 @@ fn open_repo_dir(
             anyhow::anyhow!("repository index signature is INVALID or untrusted: {e:#}")
         })?;
     let trusted = index_trust.is_trusted();
-    let groups = load_groups(
-        &repo_dir,
-        base_url.as_deref(),
-        &index,
-        trusted,
-        persist_seen,
-    )?;
+    let groups = load_groups(&repo_dir, base_url.as_deref(), &index, trusted, true)?;
     let archive_auth = select_archive_auth(&index, trusted)?;
 
     // Retain the exact proof bytes of the verification above so later
@@ -133,7 +132,7 @@ fn open_repo_dir(
 
     // Only an index authenticated by a configured trusted key advances the
     // newest-index marker used to prevent remote repository rollback.
-    validate_index_freshness(&repo_dir, &index, remote, force, trusted, persist_seen)?;
+    validate_index_freshness(&repo_dir, &index, remote, force, trusted, true)?;
     Ok(OpenRepo {
         dir: repo_dir,
         base_url,
@@ -143,6 +142,7 @@ fn open_repo_dir(
         index_signature,
         signer_public,
         groups,
+        cache_access,
     })
 }
 
@@ -153,6 +153,7 @@ fn materialize_repository(
     root: &Path,
     repo_ref: &RepoRef,
     allow_unsigned: bool,
+    cache_access: RemoteCacheAccess,
 ) -> Result<(PathBuf, Option<String>)> {
     match repo_ref {
         RepoRef::Local(dir) => {
@@ -163,9 +164,10 @@ fn materialize_repository(
         }
         RepoRef::Remote(url) => {
             require_trust_for_remote(root, url, allow_unsigned)?;
-            let cache = fetch::remote_cache_dir(root, url);
-            crate::adapters::pathutil::create_managed_dirs(&cache)
-                .with_context(|| format!("create cache {}", cache.display()))?;
+            // Read-only commands may fall back to the per-user cache when
+            // the system cache is root-owned; privileged commands stay on
+            // the system cache (and root never reads the user cache).
+            let cache = fetch::resolve_remote_cache_dir(root, url, cache_access)?;
             let index_refresh_unavailable = refresh_remote_index(url, &cache)?;
             refresh_remote_signature(url, &cache, index_refresh_unavailable)?;
             Ok((cache, Some(url.clone())))
@@ -374,9 +376,7 @@ pub(crate) fn fetch_entry(
         {
             let source_url =
                 archive_download_url("", &open.index, &re.file, re.download_url.as_deref())?;
-            let cache = fetch::remote_cache_dir(root, &source_url);
-            crate::adapters::pathutil::create_managed_dirs(&cache)
-                .with_context(|| format!("create archive cache {}", cache.display()))?;
+            let cache = fetch::resolve_remote_cache_dir(root, &source_url, open.cache_access)?;
             let dest = cache.join(&re.file);
             fetch::download_cached(&source_url, &dest, Some(&re.sha256))?;
             dest

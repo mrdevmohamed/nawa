@@ -27,6 +27,7 @@ use anyhow::bail;
 fn open_group_catalog(
     ctx: &Ctx,
     allow_unsigned: bool,
+    cache_access: fetch::RemoteCacheAccess,
 ) -> Result<(groups::GroupCatalog, String, String)> {
     let repo_url = ctx
         .repo
@@ -34,7 +35,7 @@ fn open_group_catalog(
         .filter(|url| !url.is_empty())
         .with_context(|| "no repository configured; set repo in /etc/nawa/nawa.toml")?;
     let repo_ref = fetch::RepoRef::parse(repo_url)?;
-    let open = upgrade::open_repo(&ctx.root, &repo_ref, allow_unsigned, false)
+    let open = upgrade::open_repo(&ctx.root, &repo_ref, allow_unsigned, false, cache_access)
         .with_context(|| format!("cannot read group metadata from repository {repo_url}"))?;
     if open.signer_public.is_none() {
         bail!("package groups require a repository index signed by a key in the configured trusted-key store");
@@ -59,7 +60,10 @@ pub(crate) fn cmd_group_list(ctx: &Ctx, available: bool, json_out: bool) -> Resu
     let installed = groups::membership::load_all(&ctx.root)?;
 
     if available {
-        let (catalog, _, _) = open_group_catalog(ctx, false)?;
+        // `group list --available` is a read: the per-user cache fallback
+        // keeps it working unprivileged on a fresh system.
+        let (catalog, _, _) =
+            open_group_catalog(ctx, false, fetch::RemoteCacheAccess::UserFallback)?;
         let installed_ids: std::collections::HashSet<&str> =
             installed.iter().map(|g| g.group_id.as_str()).collect();
         if json_out {
@@ -205,8 +209,14 @@ pub(crate) fn cmd_group_install(
     with_optional: bool,
 ) -> Result<()> {
     groups::validate_group_id(id)?;
+    // A dry-run group plan is a read; applying stays on the system cache.
+    let cache_access = if flags.dry_run {
+        fetch::RemoteCacheAccess::UserFallback
+    } else {
+        fetch::RemoteCacheAccess::SystemOnly
+    };
     let (catalog, definition_revision, source_repository) =
-        open_group_catalog(ctx, flags.allow_unsigned)?;
+        open_group_catalog(ctx, flags.allow_unsigned, cache_access)?;
     let definition = catalog
         .find(id)
         .cloned()

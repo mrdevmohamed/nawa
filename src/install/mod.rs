@@ -2148,6 +2148,7 @@ mod tests {
             &crate::fetch::RepoRef::Local(repo_dir.clone()),
             false,
             false,
+            crate::fetch::RemoteCacheAccess::SystemOnly,
         )
         .unwrap();
         let re = open.index.find("demo").unwrap().clone();
@@ -2255,6 +2256,7 @@ mod tests {
             &crate::fetch::RepoRef::Local(repo_dir.clone()),
             false,
             false,
+            crate::fetch::RemoteCacheAccess::SystemOnly,
         )
         .unwrap();
         let re = open.index.find("demo").unwrap().clone();
