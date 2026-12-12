@@ -145,7 +145,15 @@ pub(crate) fn cmd_makecache(
     let mut failures = 0;
     for r in enabled {
         let repo_ref = RepoRef::parse(&r.url)?;
-        match crate::upgrade::open_repo(root, &repo_ref, allow_unsigned, force) {
+        // Refreshing metadata is a read-side operation: unprivileged it
+        // refreshes the per-user cache, privileged the system cache.
+        match crate::upgrade::open_repo(
+            root,
+            &repo_ref,
+            allow_unsigned,
+            force,
+            crate::fetch::RemoteCacheAccess::UserFallback,
+        ) {
             Ok(open) => crate::nawa_info!(
                 "{} ({}): cache verified — {}, schema v{}",
                 r.id,
@@ -191,17 +199,42 @@ pub(crate) fn cmd_repoquery(
     let mut found = 0;
     for r in &enabled {
         let repo_ref = RepoRef::parse(&r.url)?;
-        // local repos read directly; remote repos use the cache
-        let dir = match &repo_ref {
-            RepoRef::Local(d) => d.clone(),
-            RepoRef::Remote(_) => crate::fetch::remote_cache_dir(root, &r.url),
+        // Local repos read directly; remote repos use the cache. A
+        // read-only command run unprivileged may have refreshed the
+        // per-user cache instead of the root-owned system one, so both
+        // locations are consulted and the index with the newest
+        // `generated` timestamp wins (root never reads the user cache).
+        let dirs: Vec<std::path::PathBuf> = match &repo_ref {
+            RepoRef::Local(d) => vec![d.clone()],
+            RepoRef::Remote(_) => {
+                let mut dirs = vec![crate::fetch::remote_cache_dir(root, &r.url)];
+                if !crate::adapters::sys::is_root() {
+                    if let Some(user) = crate::fetch::user_remote_cache_dir(&r.url) {
+                        dirs.push(user);
+                    }
+                }
+                dirs
+            }
         };
-        let index_path = dir.join("index.toml");
-        if !index_path.exists() {
-            continue;
+        let mut index: Option<crate::repo::Index> = None;
+        for dir in &dirs {
+            let index_path = dir.join("index.toml");
+            if !index_path.exists() {
+                continue;
+            }
+            let bytes = std::fs::read(&index_path).unwrap_or_default();
+            let Ok(candidate) = crate::repo::load_index_bytes(&bytes) else {
+                continue;
+            };
+            let newer = match &index {
+                None => true,
+                Some(current) => candidate.generated > current.generated,
+            };
+            if newer {
+                index = Some(candidate);
+            }
         }
-        let bytes = std::fs::read(&index_path).unwrap_or_default();
-        let Ok(index) = crate::repo::load_index_bytes(&bytes) else {
+        let Some(index) = index else {
             continue;
         };
         if let Some(e) = index.find(name) {
@@ -280,6 +313,13 @@ pub(crate) fn cmd_clean(ctx: &crate::Ctx, category: CleanCategory, dry_run: bool
     if category == CleanCategory::Metadata || category == CleanCategory::All {
         let dir = ctx.root.join("var/cache/nawa/remote");
         removed += clean_dir(&dir, dry_run);
+        // The per-user fallback cache is this user's metadata too; root
+        // never reads it, so root does not clean it either.
+        if !crate::adapters::sys::is_root() {
+            if let Some(user) = crate::fetch::user_remote_cache_root() {
+                removed += clean_dir(&user, dry_run);
+            }
+        }
     }
     if category == CleanCategory::Sources || category == CleanCategory::All {
         let srccache = crate::adapters::config::srccache_dir(&ctx.builddir, None);

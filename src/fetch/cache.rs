@@ -208,14 +208,159 @@ impl RepoRef {
     }
 }
 
-/// Stable per-URL cache directory: `<root>/var/cache/nawa/remote/<key>`.
-/// The key is the first 12 hex chars of sha256(base_url), so the same
-/// repository always maps to the same cache and different URLs never clash.
-pub(crate) fn remote_cache_dir(root: &Path, base_url: &str) -> PathBuf {
+/// Stable per-URL cache key: first 12 hex chars of sha256(base_url), so the
+/// same repository always maps to the same cache and different URLs never
+/// clash. Shared by the system and per-user cache layouts.
+fn remote_cache_key(base_url: &str) -> String {
     let mut h = Sha256::new();
     h.update(base_url.as_bytes());
-    let key = hex::encode(&h.finalize()[..6]);
-    root.join("var/cache/nawa/remote").join(key)
+    hex::encode(&h.finalize()[..6])
+}
+
+/// Stable per-URL cache directory: `<root>/var/cache/nawa/remote/<key>`.
+pub(crate) fn remote_cache_dir(root: &Path, base_url: &str) -> PathBuf {
+    root.join("var/cache/nawa/remote")
+        .join(remote_cache_key(base_url))
+}
+
+/// Which remote-repository cache a command may use.
+///
+/// `SystemOnly` is the privileged path (install/upgrade apply, sync): the
+/// metadata cache lives under `<root>/var/cache/nawa/remote/`, owned by
+/// whoever owns the root. `UserFallback` is for read-only commands (the
+/// store's browse/search/updates pages, dry-run plans): when the system
+/// cache is not writable by this unprivileged user — the fresh-system case,
+/// where `/var/cache/nawa` is root-owned or absent — the same metadata is
+/// cached under the per-user cache instead, so a GUI never needs root just
+/// to *look* at the repository.
+///
+/// The fallback changes only where bytes are stored, never how they are
+/// trusted: index signature, freshness, group-catalog digest and archive
+/// sha256/signature checks run identically on either location, and a root
+/// process never reads the user-writable cache even when a caller asks for
+/// the fallback — privileged installs must not consume metadata a
+/// less-privileged user could have planted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RemoteCacheAccess {
+    SystemOnly,
+    UserFallback,
+}
+
+/// Per-user remote cache directory for `base_url`:
+/// `$XDG_CACHE_HOME/nawa/remote/<key>`, else `$HOME/.cache/nawa/remote/<key>`.
+/// `None` when neither variable names an absolute path (a relative
+/// `XDG_CACHE_HOME` is ignored, per the XDG spec).
+pub(crate) fn user_remote_cache_dir(base_url: &str) -> Option<PathBuf> {
+    user_cache_base(
+        std::env::var_os("XDG_CACHE_HOME").as_deref(),
+        std::env::var_os("HOME").as_deref(),
+    )
+    .map(|base| base.join("nawa/remote").join(remote_cache_key(base_url)))
+}
+
+fn user_cache_base(
+    xdg_cache_home: Option<&std::ffi::OsStr>,
+    home: Option<&std::ffi::OsStr>,
+) -> Option<PathBuf> {
+    if let Some(xdg) = xdg_cache_home.filter(|v| !v.is_empty()) {
+        let xdg = PathBuf::from(xdg);
+        if xdg.is_absolute() {
+            return Some(xdg);
+        }
+    }
+    let home = home.filter(|v| !v.is_empty())?;
+    let home = PathBuf::from(home);
+    home.is_absolute().then(|| home.join(".cache"))
+}
+
+/// The per-user `remote/` cache root (`$XDG_CACHE_HOME/nawa/remote`), for
+/// `nawa clean metadata`. `None` under the same conditions as
+/// [`user_remote_cache_dir`].
+pub(crate) fn user_remote_cache_root() -> Option<PathBuf> {
+    user_cache_base(
+        std::env::var_os("XDG_CACHE_HOME").as_deref(),
+        std::env::var_os("HOME").as_deref(),
+    )
+    .map(|base| base.join("nawa/remote"))
+}
+
+/// Create `dir` and prove this process can write inside it. Existence is not
+/// enough: a root-owned cache directory left by a privileged run "creates"
+/// fine for everyone and only fails later, mid-refresh, so writability is
+/// probed with a uniquely named throwaway file.
+fn ensure_writable_dir(dir: &Path) -> std::io::Result<()> {
+    crate::adapters::pathutil::create_managed_dirs(dir)?;
+    let probe = dir.join(format!(
+        ".nawa-write-probe-{}-{}",
+        std::process::id(),
+        crate::adapters::unique::next()
+    ));
+    match OpenOptions::new().write(true).create_new(true).open(&probe) {
+        Ok(file) => {
+            drop(file);
+            crate::adapters::pathutil::remove_file_quietly(&probe);
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Resolve (creating as needed) the remote cache directory for `base_url`
+/// under `access`. The system cache wins whenever it is writable, so a
+/// user who can write it shares the privileged cache and its freshness
+/// marker; the per-user cache is only a fallback for read-only commands
+/// run unprivileged against a root-owned system cache. Each location keeps
+/// its own `index.seen` rollback marker: the user marker governs only that
+/// user's reads, and the privileged marker is never advanced (or read)
+/// from user-writable storage.
+pub(crate) fn resolve_remote_cache_dir(
+    root: &Path,
+    base_url: &str,
+    access: RemoteCacheAccess,
+) -> Result<PathBuf> {
+    resolve_remote_cache_dir_inner(
+        &remote_cache_dir(root, base_url),
+        user_remote_cache_dir(base_url).as_deref(),
+        access,
+        crate::adapters::sys::is_root(),
+    )
+}
+
+fn resolve_remote_cache_dir_inner(
+    system: &Path,
+    user: Option<&Path>,
+    access: RemoteCacheAccess,
+    is_root: bool,
+) -> Result<PathBuf> {
+    match ensure_writable_dir(system) {
+        Ok(()) => Ok(system.to_path_buf()),
+        // Any failure to make the system cache writable (root-owned,
+        // read-only filesystem, blocked path) falls back for read-only
+        // commands; the privileged path reports the error unchanged.
+        Err(e) if access == RemoteCacheAccess::UserFallback && !is_root => {
+            let Some(user) = user else {
+                return Err(anyhow::Error::new(e).context(format!(
+                    "create cache {} (and no per-user cache is available: \
+                     set XDG_CACHE_HOME or HOME)",
+                    system.display()
+                )));
+            };
+            ensure_writable_dir(user).map_err(|user_err| {
+                anyhow::anyhow!(
+                    "create cache {}: {e}; per-user cache {} is also unusable: {user_err}",
+                    system.display(),
+                    user.display()
+                )
+            })?;
+            crate::nawa_note_stderr!(
+                "system repository cache {} is not writable; using per-user cache {}",
+                system.display(),
+                user.display()
+            );
+            Ok(user.to_path_buf())
+        }
+        Err(e) => Err(anyhow::Error::new(e).context(format!("create cache {}", system.display()))),
+    }
 }
 
 // ---- mirrors ------------------------------------------------------------------
@@ -344,3 +489,134 @@ pub(crate) fn download_cached_with_mirrors(
 }
 
 // ---- source tarballs (native extraction, replaces the external `tar`) --------
+
+#[cfg(test)]
+mod user_cache_tests {
+    use super::*;
+    use crate::testutil::tmpdir;
+
+    /// A system cache path that cannot be created at any euid: a regular
+    /// file blocks the path (chmod-based unwritable dirs are still writable
+    /// for the root CI matrix).
+    fn blocked_system(base: &Path) -> PathBuf {
+        let blocker = base.join("var-cache-blocker");
+        std::fs::write(&blocker, b"not a directory").unwrap();
+        blocker.join("remote/key")
+    }
+
+    #[test]
+    fn writable_system_cache_is_preferred() {
+        let base = tmpdir("usercache-system");
+        let system = base.join("system/remote/key");
+        let user = base.join("user/remote/key");
+        let got = resolve_remote_cache_dir_inner(
+            &system,
+            Some(&user),
+            RemoteCacheAccess::UserFallback,
+            false,
+        )
+        .unwrap();
+        assert_eq!(got, system);
+        assert!(system.is_dir());
+        assert!(!user.exists(), "user cache must not be created needlessly");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn unwritable_system_cache_falls_back_to_user_cache_for_reads() {
+        let base = tmpdir("usercache-fallback");
+        let system = blocked_system(&base);
+        let user = base.join("user/remote/key");
+        let got = resolve_remote_cache_dir_inner(
+            &system,
+            Some(&user),
+            RemoteCacheAccess::UserFallback,
+            false,
+        )
+        .unwrap();
+        assert_eq!(got, user);
+        assert!(user.is_dir());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn privileged_access_never_uses_the_user_cache() {
+        let base = tmpdir("usercache-privileged");
+        let system = blocked_system(&base);
+        let user = base.join("user/remote/key");
+        let err = resolve_remote_cache_dir_inner(
+            &system,
+            Some(&user),
+            RemoteCacheAccess::SystemOnly,
+            false,
+        )
+        .unwrap_err();
+        assert!(format!("{err:#}").contains("create cache"), "{err:#}");
+        assert!(!user.exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn root_never_reads_the_user_cache_even_for_reads() {
+        let base = tmpdir("usercache-root");
+        let system = blocked_system(&base);
+        let user = base.join("user/remote/key");
+        let err = resolve_remote_cache_dir_inner(
+            &system,
+            Some(&user),
+            RemoteCacheAccess::UserFallback,
+            true,
+        )
+        .unwrap_err();
+        assert!(format!("{err:#}").contains("create cache"), "{err:#}");
+        assert!(!user.exists(), "root must not create or read user cache");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn missing_user_cache_location_reports_both_problems() {
+        let base = tmpdir("usercache-nohome");
+        let system = blocked_system(&base);
+        let err =
+            resolve_remote_cache_dir_inner(&system, None, RemoteCacheAccess::UserFallback, false)
+                .unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.contains("create cache"), "{msg}");
+        assert!(msg.contains("XDG_CACHE_HOME"), "{msg}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn user_cache_base_follows_xdg_then_home() {
+        use std::ffi::OsStr;
+        assert_eq!(
+            user_cache_base(Some(OsStr::new("/xdg")), Some(OsStr::new("/home/u"))),
+            Some(PathBuf::from("/xdg"))
+        );
+        // relative XDG_CACHE_HOME is ignored per the XDG spec
+        assert_eq!(
+            user_cache_base(Some(OsStr::new("relative")), Some(OsStr::new("/home/u"))),
+            Some(PathBuf::from("/home/u/.cache"))
+        );
+        assert_eq!(
+            user_cache_base(Some(OsStr::new("")), Some(OsStr::new("/home/u"))),
+            Some(PathBuf::from("/home/u/.cache"))
+        );
+        assert_eq!(user_cache_base(None, None), None);
+        assert_eq!(user_cache_base(None, Some(OsStr::new("relative"))), None);
+    }
+
+    #[test]
+    fn system_and_user_caches_share_the_url_key() {
+        let url = "https://mirror.example.com/stable-v5";
+        let system = remote_cache_dir(Path::new("/"), url);
+        assert_eq!(
+            system,
+            PathBuf::from("/var/cache/nawa/remote").join(remote_cache_key(url))
+        );
+        assert_ne!(
+            remote_cache_key(url),
+            remote_cache_key("https://x.example/y")
+        );
+    }
+}

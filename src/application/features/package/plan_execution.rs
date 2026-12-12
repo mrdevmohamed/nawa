@@ -18,7 +18,7 @@ use crate::adapters::db::Entry;
 use crate::application::context::Ctx;
 use crate::application::features::package::plan::{self, Why};
 use crate::application::features::system::profile::EffectiveProfile;
-use crate::fetch::RepoRef;
+use crate::fetch::{RemoteCacheAccess, RepoRef};
 use crate::recipe::Recipe;
 use crate::repo::RepoEntry;
 use crate::upgrade::OpenRepo;
@@ -127,6 +127,7 @@ pub(crate) fn open_sourcing(
     repo_url: Option<&str>,
     allow_unsigned: bool,
     force: bool,
+    dry_run: bool,
 ) -> Result<(Sourcing, Vec<Notice>)> {
     let ask = mode == InstallMode::Ask;
     let eff = if ask { InstallMode::Auto } else { mode };
@@ -150,7 +151,14 @@ pub(crate) fn open_sourcing(
         }
     };
     let repo_ref = RepoRef::parse(url)?;
-    match crate::upgrade::open_repo(&ctx.root, &repo_ref, allow_unsigned, force) {
+    // A dry-run plan is a read and may use the per-user cache when the
+    // system cache is root-owned; applying stays on the system cache.
+    let cache_access = if dry_run {
+        RemoteCacheAccess::UserFallback
+    } else {
+        RemoteCacheAccess::SystemOnly
+    };
+    match crate::upgrade::open_repo(&ctx.root, &repo_ref, allow_unsigned, force, cache_access) {
         Ok(open) => Ok((
             Sourcing {
                 mode: eff,
@@ -445,6 +453,7 @@ mod tests {
             index_signature: None,
             signer_public: None,
             groups: None,
+            cache_access: crate::fetch::RemoteCacheAccess::SystemOnly,
         }
     }
 
@@ -1036,7 +1045,8 @@ mod tests {
     #[test]
     fn no_repository_configured_notes_and_builds() {
         let ctx = ctx_with(&crate::testutil::tmpdir("sourcing-norepo"));
-        let (sourcing, notes) = open_sourcing(&ctx, InstallMode::Auto, None, false, false).unwrap();
+        let (sourcing, notes) =
+            open_sourcing(&ctx, InstallMode::Auto, None, false, false, false).unwrap();
         assert!(sourcing.open.is_none());
         assert_eq!(
             notes,
@@ -1049,7 +1059,7 @@ mod tests {
     #[test]
     fn strict_mode_without_a_repository_is_an_error() {
         let ctx = ctx_with(&crate::testutil::tmpdir("sourcing-strict"));
-        let error = match open_sourcing(&ctx, InstallMode::Repo, None, false, false) {
+        let error = match open_sourcing(&ctx, InstallMode::Repo, None, false, false, false) {
             Ok(_) => panic!("strict mode without a repository should fail"),
             Err(error) => error,
         };
@@ -1064,6 +1074,7 @@ mod tests {
             &ctx,
             InstallMode::Auto,
             Some(&missing.display().to_string()),
+            false,
             false,
             false,
         )
@@ -1085,6 +1096,7 @@ mod tests {
             &ctx,
             InstallMode::Build,
             Some("https://mirror.example.com"),
+            false,
             false,
             false,
         )

@@ -149,6 +149,7 @@ pub(crate) fn cmd_install_with_why(
         repo_url.as_deref(),
         flags.allow_unsigned,
         flags.force,
+        flags.dry_run,
     )?;
     for note in &sourcing_notes {
         note.emit();
@@ -595,6 +596,7 @@ pub(crate) fn cmd_update(
         repo_url.as_deref(),
         flags.allow_unsigned,
         flags.force,
+        flags.dry_run,
     )?;
     for note in &sourcing_notes {
         note.emit();

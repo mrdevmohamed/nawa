@@ -159,7 +159,19 @@ still require this one.
 ## Privileges (polkit)
 
 Reads (`search`, `info`, `query`, `outdated`, `repoquery`,
-`group list`) need no privileges. Mutations write the system root, so
+`group list`) need no privileges. Repository metadata is normally
+cached under `<root>/var/cache/nawa/remote/<key>`; when that system
+cache is not writable by the calling user (the fresh-system case,
+where it is root-owned or absent), read-only commands — including
+dry-run plans and `makecache` — cache the same metadata under the
+per-user cache (`$XDG_CACHE_HOME/nawa/remote/<key>`, else
+`~/.cache/nawa/remote/<key>`) instead, announcing the fallback on
+stderr. Verification is identical in both locations (index signature,
+freshness/rollback marker, group-catalog digest, archive digests);
+only the storage location changes. Mutations keep using the system
+cache, and a root process never reads the user-writable cache, so a
+privileged apply cannot consume metadata planted by a less-privileged
+user. Mutations write the system root, so
 a GUI runs them through `pkexec`. The shipped policy file
 `dist/polkit/org.faseela.nawa.policy` (install to
 `/usr/share/polkit-1/actions/org.faseela.nawa.policy`) defines one

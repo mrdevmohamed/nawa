@@ -26,7 +26,13 @@ pub(crate) fn rev_file(root: &Path) -> PathBuf {
 }
 
 pub(crate) fn sync(root: &Path, repo_ref: &RepoRef, dest: &Path, opts: &SyncOpts) -> Result<()> {
-    let open = upgrade::open_repo(root, repo_ref, opts.allow_unsigned, opts.force)?;
+    let open = upgrade::open_repo(
+        root,
+        repo_ref,
+        opts.allow_unsigned,
+        opts.force,
+        fetch::RemoteCacheAccess::SystemOnly,
+    )?;
     let rec = recipes_entry(&open)?;
 
     let rev_path = rev_file(root);
@@ -125,9 +131,11 @@ fn fetch_recipe_tarball(
                 &rec.file,
                 rec.download_url.as_deref(),
             )?;
-            let cache = fetch::remote_cache_dir(root, &source_url);
-            create_managed_dirs(&cache)
-                .with_context(|| format!("create recipe archive cache {}", cache.display()))?;
+            let cache = fetch::resolve_remote_cache_dir(
+                root,
+                &source_url,
+                fetch::RemoteCacheAccess::SystemOnly,
+            )?;
             let path = cache.join(&rec.file);
             fetch::download_cached(&source_url, &path, Some(&rec.sha256))?;
             path
