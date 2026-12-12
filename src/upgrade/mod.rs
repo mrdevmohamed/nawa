@@ -29,6 +29,7 @@ mod source;
 
 pub(crate) use source::{archive_download_url, fetch_entry, open_repo, ArchiveAuth, OpenRepo};
 
+#[derive(Default)]
 pub(crate) struct UpgradeOpts {
     pub dry_run: bool,
     pub force: bool,
@@ -36,6 +37,12 @@ pub(crate) struct UpgradeOpts {
     /// skip the interactive confirmation (non-interactive callers must
     /// pass it — a piped stdin otherwise refuses, never silently proceeds)
     pub yes: bool,
+    /// only upgrade these packages (empty: everything outdated). Their
+    /// new dependencies are still resolved and pulled in.
+    pub names: Vec<String>,
+    /// print the plan as one JSON document on stdout instead of the
+    /// human table (progress and summaries move to stderr)
+    pub json: bool,
 }
 
 pub(crate) fn upgrade(
@@ -54,13 +61,20 @@ fn upgrade_inner(
     opts: &UpgradeOpts,
 ) -> Result<()> {
     let open = open_repo(root, repo_ref, opts.allow_unsigned, opts.force)?;
-    let plan = build_plan(root, &open.index, recipes)?;
+    let plan = build_plan(root, &open.index, recipes, &opts.names)?;
 
     if plan.upgrades.is_empty() && !plan.assessment.blocked() {
+        if opts.json {
+            print_plan_json(&plan, opts.dry_run);
+        }
         crate::nawa_info!("everything up to date ({} installed)", plan.installed.len());
         return Ok(());
     }
-    print_plan(&plan);
+    if opts.json {
+        print_plan_json(&plan, opts.dry_run);
+    } else {
+        print_plan(&plan);
+    }
 
     if plan.assessment.blocked() {
         let replacement = plan.assessment.findings.iter().any(|f| {
@@ -86,6 +100,89 @@ fn upgrade_inner(
     apply_plan(root, &open, &plan, opts)
 }
 
+/// One installed package with a newer version in the repository
+/// (`nawa outdated --from repo`).
+pub(crate) struct RepoOutdated {
+    pub name: String,
+    pub installed_version: String,
+    pub installed_rel: u32,
+    pub available_version: String,
+    pub available_rel: u32,
+}
+
+/// Installed packages the repository has a newer version of, sorted by
+/// name. This is the candidate list `nawa upgrade` starts from, without
+/// dependency resolution — a read-only report.
+pub(crate) fn repo_outdated(root: &Path, repo_ref: &RepoRef) -> Result<Vec<RepoOutdated>> {
+    let open = open_repo(root, repo_ref, false, false)?;
+    let mut out: Vec<RepoOutdated> = Vec::new();
+    for entry in Db::new(root).installed()? {
+        let Some(re) = open.index.find(&entry.name) else {
+            continue;
+        };
+        if vercmp(
+            &format!("{}-{}", re.version, re.rel),
+            &format!("{}-{}", entry.version, entry.rel),
+        ) == std::cmp::Ordering::Greater
+        {
+            out.push(RepoOutdated {
+                name: entry.name,
+                installed_version: entry.version,
+                installed_rel: entry.rel,
+                available_version: re.version.clone(),
+                available_rel: re.rel,
+            });
+        }
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(out)
+}
+
+/// The upgrade plan as one JSON document: packages in apply order with
+/// installed/available versions and sizes, the removals resolution
+/// requires, and whether the assessment blocks applying it.
+fn print_plan_json(plan: &UpgradePlan<'_>, dry_run: bool) {
+    use crate::presentation::json;
+    use serde_json::{json, Value};
+    let packages: Vec<Value> = plan
+        .upgrades
+        .iter()
+        .map(|upgrade| {
+            let e = upgrade.entry;
+            let installed = plan.installed.get(&e.name);
+            json!({
+                "name": e.name,
+                "action": if installed.is_some() { "upgrade" } else { "install" },
+                "installed": installed.map(|i| json!({
+                    "version": i.version,
+                    "rel": i.rel,
+                })),
+                "available": {
+                    "version": e.version,
+                    "rel": e.rel,
+                    "arch": e.arch,
+                    "size": json::size_or_null(e.size),
+                    "installed_size": json::size_or_null(e.installed_size),
+                    "sha256": e.sha256,
+                    "file": e.file,
+                },
+            })
+        })
+        .collect();
+    let mut doc = json::document("upgrade");
+    doc.insert("dry_run".to_string(), json!(dry_run));
+    doc.insert("packages".to_string(), Value::Array(packages));
+    doc.insert("removals".to_string(), json!(plan.removals));
+    doc.insert("blocked".to_string(), json!(plan.assessment.blocked()));
+    doc.insert(
+        "notes".to_string(),
+        json!(crate::presentation::package_assessment::render(
+            &plan.assessment
+        )),
+    );
+    json::print_document(&Value::Object(doc));
+}
+
 struct PlannedUpgrade<'a> {
     entry: &'a repo::RepoEntry,
     reason: crate::domain::planning::install::Why,
@@ -94,19 +191,32 @@ struct PlannedUpgrade<'a> {
 struct UpgradePlan<'a> {
     installed: HashMap<String, crate::adapters::db::Entry>,
     upgrades: Vec<PlannedUpgrade<'a>>,
+    /// installed packages resolution requires removing (replacements)
+    removals: Vec<String>,
     assessment: crate::domain::system::package_assessment::PackageAssessment,
 }
 
-fn build_plan<'a>(root: &Path, index: &'a repo::Index, recipes: &Path) -> Result<UpgradePlan<'a>> {
+fn build_plan<'a>(
+    root: &Path,
+    index: &'a repo::Index,
+    recipes: &Path,
+    names: &[String],
+) -> Result<UpgradePlan<'a>> {
     let entries = Db::new(root).installed()?;
+    for name in names {
+        if !entries.iter().any(|e| &e.name == name) {
+            anyhow::bail!("`{name}` is not installed (use `nawa install {name}`)");
+        }
+    }
     let mut states = crate::adapters::installed_metadata::capture(root, &entries);
     installed_backfill::backfill_from_index(&mut states, &entries, index);
     let installed_map = entries.into_iter().map(|e| (e.name.clone(), e)).collect();
-    let selection = select_package_upgrades(index, &states, recipes)?;
+    let selection = select_package_upgrades(index, &states, recipes, names)?;
     let assessment = assess_selection(&selection, &states)?;
     Ok(UpgradePlan {
         installed: installed_map,
         upgrades: selection.upgrades,
+        removals: selection.removals,
         assessment,
     })
 }
@@ -164,9 +274,15 @@ fn select_package_upgrades<'a>(
         crate::domain::system::package_assessment::PackageState,
     >,
     recipes: &Path,
+    names: &[String],
 ) -> Result<PackageSelection<'a>> {
     let mut candidates: Vec<(&repo::RepoEntry, String)> = Vec::new();
     for (name, state) in installed_states {
+        // a named upgrade starts from those packages only; dependency
+        // resolution below still pulls in what the new versions need
+        if !names.is_empty() && !names.iter().any(|n| n == name) {
+            continue;
+        }
         let re = match index.find(name) {
             Some(r) => r,
             None => continue, // not in this repo -> untouched
@@ -646,6 +762,7 @@ mod tests {
                 force: false,
                 allow_unsigned: true,
                 yes: true,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -661,6 +778,7 @@ mod tests {
                 force: false,
                 allow_unsigned: true,
                 yes: true,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -681,6 +799,7 @@ mod tests {
                 force: false,
                 allow_unsigned: true,
                 yes: true,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -721,6 +840,7 @@ mod tests {
                 force: false,
                 allow_unsigned: true,
                 yes: true,
+                ..Default::default()
             },
         );
         assert!(err.is_err(), "tampered archive must not install");
@@ -876,6 +996,7 @@ mod tests {
                 force: false,
                 allow_unsigned: true,
                 yes: true,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -937,6 +1058,7 @@ mod tests {
                 force: false,
                 allow_unsigned: false,
                 yes: true,
+                ..Default::default()
             },
         );
         assert!(r.unwrap_err().to_string().contains("no trusted keys"));

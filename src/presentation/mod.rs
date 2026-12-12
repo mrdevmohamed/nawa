@@ -8,6 +8,7 @@ pub(crate) mod confirm;
 pub(crate) mod diag;
 pub(crate) mod error;
 pub(crate) mod humanize;
+pub(crate) mod json;
 pub(crate) mod output;
 pub(crate) mod package_assessment;
 pub(crate) mod table;

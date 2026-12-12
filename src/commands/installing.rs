@@ -26,9 +26,11 @@ use crate::presentation::color::Stream;
 use crate::presentation::confirm;
 use crate::presentation::humanize::format_date;
 use crate::presentation::humanize::format_duration;
+use crate::presentation::json;
 use crate::suggest;
 use crate::transaction;
 use anyhow::{bail, Result};
+use serde_json::{json, Value};
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -68,6 +70,9 @@ pub(crate) fn cmd_install_with_why(
 ) -> Result<()> {
     let archives = targets.iter().filter(|t| is_archive_arg(t)).count();
     if archives == targets.len() {
+        if flags.json {
+            bail!("--json plans are for package names; archive installs have no plan document (install by name, or drop --json)");
+        }
         for t in targets {
             install_archive_file(
                 ctx,
@@ -129,6 +134,9 @@ pub(crate) fn cmd_install_with_why(
         }
     }
     if remaining_targets.is_empty() {
+        if flags.json {
+            print_empty_plan(flags.dry_run);
+        }
         return Ok(());
     }
 
@@ -167,6 +175,9 @@ pub(crate) fn cmd_install_with_why(
     let plan = outcome.plan;
     let extras = outcome.extras;
     if plan.items.is_empty() && extras.is_empty() {
+        if flags.json {
+            print_empty_plan(flags.dry_run);
+        }
         // A group install still changes durable membership even when every
         // selected package is already present, so keep it visible in history.
         if let Some(id) = group_id.filter(|_| !flags.dry_run) {
@@ -219,7 +230,7 @@ pub(crate) fn cmd_install_with_why(
             dry_run: flags.dry_run,
             extras_why: target_why,
         };
-        let ui = interaction(flags.yes);
+        let ui = interaction(flags.yes, flags.json, flags.dry_run);
         let result = apply_transaction(ctx, &plan, &extras, &sourcing, &mut op, &request, &ui);
         let outcome = match result {
             Ok(applied) => applied,
@@ -265,15 +276,76 @@ impl crate::application::features::package::plan_execution::Notice {
 /// The presentation adapter for [`apply_transaction`]: own boxed closures
 /// wired to the real prompts, status macros and the plan-table renderer, so
 /// the port object is self-contained. `yes` pre-answers every confirmation.
-fn interaction(yes: bool) -> UserInteraction {
+/// With `json` the plan renders as the one JSON document on stdout instead
+/// of the table (progress lines already move to stderr in JSON mode).
+fn interaction(yes: bool, json_out: bool, dry_run: bool) -> UserInteraction {
     UserInteraction {
         stderr_line: Box::new(|line| eprintln!("{line}")),
         info: Box::new(|line| crate::nawa_info!("{}", line)),
         warn: Box::new(|line| crate::nawa_warn!("{}", line)),
-        show_plan: Box::new(render_plan),
+        show_plan: if json_out {
+            Box::new(move |view: &PlanView| {
+                json::print_document(&plan_document(view, dry_run));
+            })
+        } else {
+            Box::new(render_plan)
+        },
         choose: Box::new(confirm::choose),
         confirm: Box::new(move |prompt| confirm::confirm(prompt, yes)),
     }
+}
+
+/// The install/update plan as a JSON document: one object per package in
+/// install order, sizes in bytes (`null` when unknown — source builds),
+/// plus totals. `source` is `"repo"` or `"build"`, so a store can refuse
+/// a plan that would compile from source.
+fn plan_document(view: &PlanView, dry_run: bool) -> Value {
+    let packages: Vec<Value> = view
+        .rows
+        .iter()
+        .map(|r| {
+            // PlanRow.ver is "version-rel"; rel is the numeric suffix
+            let (version, rel) = match r.ver.rsplit_once('-') {
+                Some((v, rel)) if rel.parse::<u32>().is_ok() => {
+                    (v.to_string(), json!(rel.parse::<u32>().unwrap()))
+                }
+                _ => (r.ver.clone(), Value::Null),
+            };
+            json!({
+                "name": r.name,
+                "version": version,
+                "rel": rel,
+                "source": r.tag,
+                "download_size": json::size_or_null(r.dl),
+                "installed_size": json::size_or_null(r.inst),
+                "sha256": r.sha256,
+                "reason": r.note,
+            })
+        })
+        .collect();
+    let mut doc = json::document("plan");
+    doc.insert("dry_run".to_string(), json!(dry_run));
+    doc.insert("repository".to_string(), json!(view.repository));
+    doc.insert("packages".to_string(), Value::Array(packages));
+    doc.insert(
+        "totals".to_string(),
+        json!({
+            "download_size": view.rows.iter().map(|r| r.dl).sum::<u64>(),
+            "installed_size": view.rows.iter().map(|r| r.inst).sum::<u64>(),
+            "unknown_installed_size": view.rows.iter().filter(|r| r.inst == 0).count(),
+        }),
+    );
+    Value::Object(doc)
+}
+
+/// The empty plan document: `--json` always answers with one document,
+/// even when there is nothing to do.
+fn print_empty_plan(dry_run: bool) {
+    let view = PlanView {
+        repository: None,
+        rows: Vec::new(),
+    };
+    json::print_document(&plan_document(&view, dry_run));
 }
 
 /// Render the plan table from the port's display data (the dnf-style table
@@ -382,29 +454,97 @@ pub(crate) fn installed_map(ctx: &Ctx) -> Result<std::collections::HashMap<Strin
         .collect())
 }
 
-pub(crate) fn cmd_outdated(ctx: &Ctx) -> Result<()> {
-    let known = ctx.load_all()?;
-    let installed = db::Db::new(&ctx.root).installed()?;
-    let list = plan::outdated(&installed, &known)?;
-    if list.is_empty() {
-        crate::nawa_info!("everything is up to date ({} installed)", installed.len());
+/// `nawa outdated [--from recipes|repo] [--json]`: installed packages with
+/// a newer version. `recipes` (the default) compares against the local
+/// recipe tree; `repo` compares against the binary repository index — the
+/// list `nawa upgrade` would apply, which is what a store's updates page
+/// wants. Exit 0 either way; an empty list is a successful answer.
+pub(crate) fn cmd_outdated(ctx: &Ctx, from: Option<&str>, json_out: bool) -> Result<()> {
+    let source = match from {
+        None | Some("recipes") => "recipes",
+        Some("repo") => "repo",
+        Some(other) => bail!("unknown --from {other:?} (expected recipes or repo)"),
+    };
+
+    // (name, installed version, installed rel, available version, available rel)
+    let updates: Vec<(String, String, u32, String, u32)> = if source == "repo" {
+        let repo_ref = crate::application::context::resolve_repo(ctx, None)?;
+        crate::upgrade::repo_outdated(&ctx.root, &repo_ref)?
+            .into_iter()
+            .map(|u| {
+                (
+                    u.name,
+                    u.installed_version,
+                    u.installed_rel,
+                    u.available_version,
+                    u.available_rel,
+                )
+            })
+            .collect()
+    } else {
+        let known = ctx.load_all()?;
+        let installed = db::Db::new(&ctx.root).installed()?;
+        plan::outdated(&installed, &known)?
+            .into_iter()
+            .map(|(e, r)| {
+                (
+                    e.name.clone(),
+                    e.version.clone(),
+                    e.rel,
+                    r.package.version.clone(),
+                    r.package.rel,
+                )
+            })
+            .collect()
+    };
+
+    if json_out {
+        let mut doc = json::document("outdated");
+        doc.insert("source".to_string(), json!(source));
+        doc.insert(
+            "updates".to_string(),
+            Value::Array(
+                updates
+                    .iter()
+                    .map(|(name, iv, ir, av, ar)| {
+                        json!({
+                            "name": name,
+                            "installed": { "version": iv, "rel": ir },
+                            "available": { "version": av, "rel": ar },
+                        })
+                    })
+                    .collect(),
+            ),
+        );
+        json::print_document(&Value::Object(doc));
+        return Ok(());
+    }
+
+    if updates.is_empty() {
+        let installed = db::Db::new(&ctx.root).installed()?.len();
+        crate::nawa_info!("everything is up to date ({installed} installed)");
         return Ok(());
     }
     let pal = Palette::auto(Stream::Stdout);
-    for (e, r) in &list {
+    for (name, iv, ir, av, ar) in &updates {
         println!(
             "{} {} -> {}",
             pal.name(&format!(
                 "{:<24}",
-                crate::presentation::table::truncate(&e.name, 24)
+                crate::presentation::table::truncate(name, 24)
             )),
-            pal.dim(&format!("{:<14}", format!("{}-{}", e.version, e.rel))),
-            pal.ver(&format!("{}-{}", r.package.version, r.package.rel)),
+            pal.dim(&format!("{:<14}", format!("{iv}-{ir}"))),
+            pal.ver(&format!("{av}-{ar}")),
         );
     }
+    let hint = if source == "repo" {
+        "nawa upgrade"
+    } else {
+        "nawa update"
+    };
     crate::nawa_info!(
-        "{} can be updated — run `nawa update`",
-        crate::presentation::humanize::plural(list.len(), "package")
+        "{} can be updated — run `{hint}`",
+        crate::presentation::humanize::plural(updates.len(), "package")
     );
     Ok(())
 }
@@ -442,6 +582,9 @@ pub(crate) fn cmd_update(
         .collect();
     targets.sort(); // deterministic update plan even though installed_map is a HashMap
     if targets.is_empty() {
+        if flags.json {
+            print_empty_plan(flags.dry_run);
+        }
         crate::nawa_info!("everything is up to date");
         return Ok(());
     }
@@ -499,6 +642,9 @@ pub(crate) fn cmd_update(
         note.emit();
     }
     if plan.items.is_empty() && extras.is_empty() {
+        if flags.json {
+            print_empty_plan(flags.dry_run);
+        }
         crate::nawa_info!("everything is up to date");
         return Ok(());
     }
@@ -530,7 +676,7 @@ pub(crate) fn cmd_update(
         dry_run: flags.dry_run,
         extras_why: plan::Why::Update,
     };
-    let ui = interaction(flags.yes);
+    let ui = interaction(flags.yes, flags.json, flags.dry_run);
     let result = apply_transaction(ctx, &plan, &extras, &sourcing, &mut op, &request, &ui);
     let changed: Vec<String> = plan
         .items
@@ -743,96 +889,190 @@ pub(crate) fn install_archive_file(
     Ok(())
 }
 
-pub(crate) fn cmd_remove(ctx: &Ctx, name: &str, force: bool, yes: bool) -> Result<()> {
-    let db = db::Db::new(&ctx.root);
-    let entry = match db.entry(name)? {
-        Some(e) => e,
-        None => bail!("`{name}` is not installed"),
-    };
-    if crate::domain::planning::removal::is_protected_package(name) {
-        bail!("cannot remove protected core package `{name}`; it is required for a usable Faseela system");
-    }
-    let dependents: Vec<String> = db
-        .installed()?
-        .into_iter()
-        .filter(|e| {
-            e.name != name
-                && e.run
-                    .iter()
-                    .any(|r| crate::domain::package::relations::depends_on(r, name))
-        })
-        .map(|e| e.name)
-        .collect();
-    let nfiles = db.files(name)?.len();
-
-    // the confirmation shows what will actually happen; the removal itself
-    // re-checks dependents (refusing without --force) after the prompt
-    let pal = Palette::auto(Stream::Stdout);
-    crate::nawa_info!(
-        "{} {} ({} file(s))",
-        pal.warn("removing"),
-        pal.name(name),
-        nfiles
-    );
-    println!(
-        "     {} {} — {}",
-        pal.dim("version"),
-        pal.ver(&entry.version_full()),
-        pal.dim(&format_date(entry.install_date))
-    );
-    if !dependents.is_empty() {
-        println!(
-            "     {} {}",
-            pal.warn("required by:"),
-            pal.name(&dependents.join(", "))
-        );
-        if !force {
-            println!(
-                "     {}",
-                pal.warn("removal will fail unless --force is passed")
-            );
+/// `nawa remove NAME... [--dry-run] [--json]`: remove one or more
+/// installed packages in a single transaction, dependents first. Every
+/// name is validated before anything is removed: an unknown or protected
+/// package, or a dependent outside the removal set (without `--force`),
+/// refuses the whole invocation.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn cmd_remove(
+    ctx: &Ctx,
+    names: &[String],
+    force: bool,
+    dry_run: bool,
+    yes: bool,
+    json_out: bool,
+) -> Result<()> {
+    // de-duplicate, keeping the caller's order
+    let mut targets: Vec<String> = Vec::new();
+    for n in names {
+        if !targets.contains(n) {
+            targets.push(n.clone());
         }
     }
+
+    let db = db::Db::new(&ctx.root);
+    let installed = db.installed()?;
+    let by_name: std::collections::HashMap<&str, &db::Entry> =
+        installed.iter().map(|e| (e.name.as_str(), e)).collect();
+    for name in &targets {
+        if !by_name.contains_key(name.as_str()) {
+            bail!("`{name}` is not installed");
+        }
+        if crate::domain::planning::removal::is_protected_package(name) {
+            bail!("cannot remove protected core package `{name}`; it is required for a usable Faseela system");
+        }
+    }
+    let target_set: std::collections::HashSet<&str> = targets.iter().map(|n| n.as_str()).collect();
+    // dependents that are NOT being removed in the same invocation
+    let dependents_of = |name: &str| -> Vec<String> {
+        installed
+            .iter()
+            .filter(|e| {
+                !target_set.contains(e.name.as_str())
+                    && e.run
+                        .iter()
+                        .any(|r| crate::domain::package::relations::depends_on(r, name))
+            })
+            .map(|e| e.name.clone())
+            .collect()
+    };
+    let order = plan::removal_order(&targets, &installed);
+    let blocked: Vec<(String, Vec<String>)> = order
+        .iter()
+        .map(|n| (n.clone(), dependents_of(n)))
+        .filter(|(_, deps)| !deps.is_empty())
+        .collect();
+
+    if json_out {
+        let packages: Vec<Value> = order
+            .iter()
+            .map(|name| {
+                let e = by_name[name.as_str()];
+                json!({
+                    "name": name,
+                    "version": e.version,
+                    "rel": e.rel,
+                    "size": json::size_or_null(e.size),
+                    "files": db.files(name).map(|f| f.len()).unwrap_or(0),
+                    "dependents": dependents_of(name),
+                })
+            })
+            .collect();
+        let mut doc = json::document("remove");
+        doc.insert("dry_run".to_string(), json!(dry_run));
+        doc.insert("packages".to_string(), Value::Array(packages));
+        json::print_document(&Value::Object(doc));
+    } else {
+        let pal = Palette::auto(Stream::Stdout);
+        for name in &order {
+            let e = by_name[name.as_str()];
+            let nfiles = db.files(name)?.len();
+            crate::nawa_info!(
+                "{} {} ({} file(s))",
+                pal.warn("removing"),
+                pal.name(name),
+                nfiles
+            );
+            println!(
+                "     {} {} — {}",
+                pal.dim("version"),
+                pal.ver(&e.version_full()),
+                pal.dim(&format_date(e.install_date))
+            );
+            let deps = dependents_of(name);
+            if !deps.is_empty() {
+                println!(
+                    "     {} {}",
+                    pal.warn("required by:"),
+                    pal.name(&deps.join(", "))
+                );
+            }
+        }
+    }
+
+    if dry_run {
+        if !blocked.is_empty() && !force {
+            let names: Vec<&str> = blocked.iter().map(|(n, _)| n.as_str()).collect();
+            crate::nawa_warn!(
+                "removal would fail for {} (still required by other packages) unless --force is passed",
+                names.join(", ")
+            );
+        }
+        crate::nawa_info!("dry run — nothing was removed");
+        return Ok(());
+    }
+    if !blocked.is_empty() && !force {
+        let detail: Vec<String> = blocked
+            .iter()
+            .map(|(n, deps)| format!("{n} (required by {})", deps.join(", ")))
+            .collect();
+        bail!(
+            "cannot remove {}: still required by installed packages; remove the dependents too, or pass --force",
+            detail.join("; ")
+        );
+    }
+
     confirm::confirm(
-        &format!("nawa: remove {name} from {}?", ctx.root.display()),
+        &format!(
+            "nawa: remove {} from {}?",
+            order.join(", "),
+            ctx.root.display()
+        ),
         yes,
     )?;
-    let db = db::Db::new(&ctx.root);
-    let before = db.entry(name)?;
     let mut op = transaction::begin_operation(
         &ctx.root,
         transaction::OperationCommand::Remove,
-        &[name.to_string()],
+        &order,
         &[],
     )?;
-    let mut recorder = op.recorder();
-    let step_no = recorder.step_intent(
-        name,
-        transaction::history::StepAction::Remove,
-        before.as_ref(),
-        None,
-        before
-            .as_ref()
-            .map(|b| b.artifact_sha256.as_str())
-            .unwrap_or(""),
-    )?;
-    let file_journal = install::FileJournalId::for_step(recorder.tx(), step_no);
-    let result = install::remove_package_with_linked(name, &ctx.root, force, file_journal);
-    install::record_remove_outcome(
-        &mut recorder,
-        &ctx.root,
-        step_no,
-        name,
-        transaction::history::StepAction::Remove,
-        before.as_ref(),
-        "remove",
-        &result,
-    )?;
-    op.finish(result.as_ref().err())?;
-    result?;
-    // the removed package is gone: this checks what depended on it; the
-    // note rides on the summary instead of ending on a warning
-    let note = revdep_note(ctx, &[name.to_string()]).unwrap_or_default();
-    crate::nawa_success!("removed {name}{note}");
+    let mut failure: Option<anyhow::Error> = None;
+    for name in &order {
+        let before = db.entry(name)?;
+        let (step_no, file_journal) = {
+            let mut recorder = op.recorder();
+            let step_no = recorder.step_intent(
+                name,
+                transaction::history::StepAction::Remove,
+                before.as_ref(),
+                None,
+                before
+                    .as_ref()
+                    .map(|b| b.artifact_sha256.as_str())
+                    .unwrap_or(""),
+            )?;
+            (
+                step_no,
+                install::FileJournalId::for_step(recorder.tx(), step_no),
+            )
+        };
+        let result = install::remove_package_with_linked(name, &ctx.root, force, file_journal);
+        {
+            let mut recorder = op.recorder();
+            install::record_remove_outcome(
+                &mut recorder,
+                &ctx.root,
+                step_no,
+                name,
+                transaction::history::StepAction::Remove,
+                before.as_ref(),
+                "remove",
+                &result,
+            )?;
+        }
+        if let Err(err) = result {
+            failure = Some(err);
+            break;
+        }
+    }
+    op.finish(failure.as_ref())?;
+    if let Some(err) = failure {
+        return Err(err);
+    }
+    // the removed packages are gone: this checks what depended on them;
+    // the note rides on the summary instead of ending on a warning
+    let note = revdep_note(ctx, &order).unwrap_or_default();
+    crate::nawa_success!("removed {}{note}", order.join(", "));
     Ok(())
 }

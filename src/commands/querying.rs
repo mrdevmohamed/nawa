@@ -9,23 +9,81 @@ use crate::deps;
 use crate::presentation::color::Palette;
 use crate::presentation::color::Stream;
 use crate::presentation::humanize::format_date;
+use crate::presentation::json;
 use crate::recipe;
 use anyhow::{bail, Result};
+use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::path::Path;
 
-pub(crate) fn cmd_search(ctx: &Ctx, term: &str, glob: bool) -> Result<()> {
+/// The store category of a recipe: its parent directory in the recipes
+/// tree (`recipes/<category>/<name>/recipe.toml`). `None` for a recipe
+/// sitting directly under the tree root (no category directory).
+fn category_of(recipes_root: &Path, recipe_dir: &Path) -> Option<String> {
+    let parent = recipe_dir.parent()?;
+    if parent == recipes_root {
+        return None;
+    }
+    parent.file_name().map(|n| n.to_string_lossy().to_string())
+}
+
+/// One recipe as a JSON object (the `search` result / `info` package
+/// shape): identity and metadata from the recipe, plus installed state.
+fn recipe_json(
+    recipes_root: &Path,
+    name: &str,
+    rec: &recipe::Recipe,
+    installed: Option<&db::Entry>,
+) -> Value {
+    json!({
+        "name": name,
+        "version": rec.package.version,
+        "rel": rec.package.rel,
+        "arch": rec.arch(),
+        "summary": rec.package.summary,
+        "license": rec.package.license,
+        "category": category_of(recipes_root, &rec.dir),
+        "installed": installed.is_some(),
+        "installed_version": installed.map(|e| format!("{}-{}", e.version, e.rel)),
+    })
+}
+
+pub(crate) fn cmd_search(ctx: &Ctx, term: &str, glob: bool, json_out: bool) -> Result<()> {
     let all = ctx.load_all()?;
     let db = db::Db::new(&ctx.root);
-    let installed: HashSet<String> = db.installed()?.into_iter().map(|e| e.name).collect();
-    let pal = Palette::auto(Stream::Stdout);
+    let entries = db.installed()?;
+    let installed: HashMap<&str, &db::Entry> =
+        entries.iter().map(|e| (e.name.as_str(), e)).collect();
+    let hits = query::search_matches(&all, term, glob);
 
-    let mut hits = 0usize;
-    for (name, rec) in query::search_matches(&all, term, glob) {
+    if json_out {
+        let mut doc = json::document("search");
+        doc.insert("term".to_string(), json!(term));
+        doc.insert(
+            "results".to_string(),
+            Value::Array(
+                hits.iter()
+                    .map(|(name, rec)| {
+                        recipe_json(&ctx.recipes, name, rec, installed.get(*name).copied())
+                    })
+                    .collect(),
+            ),
+        );
+        json::print_document(&Value::Object(doc));
+        if hits.is_empty() {
+            // same contract as the human form: no match exits 1, but the
+            // (empty) document above is still the whole stdout answer
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
+    let pal = Palette::auto(Stream::Stdout);
+    for (name, rec) in &hits {
         let nl = name.to_lowercase();
-        hits += 1;
-        let mark = if installed.contains(name) {
+        let mark = if installed.contains_key(*name) {
             pal.ok("*")
         } else {
             " ".to_string()
@@ -43,17 +101,71 @@ pub(crate) fn cmd_search(ctx: &Ctx, term: &str, glob: bool) -> Result<()> {
             pal.dim(&rec.package.summary),
         );
     }
-    if hits == 0 {
+    if hits.is_empty() {
         crate::nawa_note_stderr!("no recipes match {term:?} in {}", ctx.recipes.display());
         std::process::exit(1);
     }
     Ok(())
 }
 
-pub(crate) fn cmd_info(ctx: &Ctx, name: &str) -> Result<()> {
+pub(crate) fn cmd_info(ctx: &Ctx, name: &str, json_out: bool) -> Result<()> {
     let (rec, recipe_path) = recipe::locate(&ctx.recipes, name)?;
     let db = db::Db::new(&ctx.root);
     let entry = db.entry(name)?;
+
+    if json_out {
+        let mut package = recipe_json(&ctx.recipes, name, &rec, entry.as_ref());
+        let obj = package.as_object_mut().expect("recipe_json is an object");
+        obj.insert(
+            "recipe_path".to_string(),
+            json!(recipe_path.display().to_string()),
+        );
+        obj.insert(
+            "source".to_string(),
+            if rec.package.source.is_empty() {
+                Value::Null
+            } else {
+                json!(rec.package.source)
+            },
+        );
+        obj.insert(
+            "source_sha256_pinned".to_string(),
+            json!(!rec.package.sha256.is_empty()),
+        );
+        obj.insert(
+            "depends".to_string(),
+            json!({
+                "build": rec.build_deps(),
+                "run": rec.depends.run,
+                "check": rec.depends.check,
+            }),
+        );
+        obj.insert(
+            "sandbox".to_string(),
+            json!({ "network": rec.sandbox.network, "sysfs": rec.sandbox.sysfs }),
+        );
+        obj.insert(
+            "installed_detail".to_string(),
+            match &entry {
+                Some(e) => json!({
+                    "version": e.version,
+                    "rel": e.rel,
+                    "arch": e.arch,
+                    "reason": e.reason,
+                    "install_date": e.install_date,
+                    "size": json::size_or_null(e.size),
+                    "files": db.files(name)?.len(),
+                    "run_deps": e.run,
+                }),
+                None => Value::Null,
+            },
+        );
+        let mut doc = json::document("info");
+        doc.insert("package".to_string(), package);
+        json::print_document(&Value::Object(doc));
+        return Ok(());
+    }
+
     let pal = Palette::auto(Stream::Stdout);
 
     let row = |label: &str, value: String| {
@@ -271,6 +383,7 @@ pub(crate) fn cmd_query(
     pattern: Option<&str>,
     explicit: bool,
     deps: bool,
+    json_out: bool,
 ) -> Result<()> {
     let db = db::Db::new(&ctx.root);
     let mut pkgs = db.installed()?;
@@ -279,12 +392,39 @@ pub(crate) fn cmd_query(
     } else if deps {
         pkgs.retain(|p| p.reason == "dependency");
     }
+    let needle = pattern.map(|p| p.to_lowercase());
+    if let Some(n) = &needle {
+        pkgs.retain(|p| p.name.to_lowercase().contains(n));
+    }
+
+    if json_out {
+        pkgs.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut doc = json::document("query");
+        doc.insert(
+            "packages".to_string(),
+            Value::Array(pkgs.iter().map(installed_json).collect()),
+        );
+        json::print_document(&Value::Object(doc));
+        if pkgs.is_empty() && pattern.is_some() {
+            // no-match pattern exits 1, as in the human form; an empty
+            // database with no pattern is a successful empty answer
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
     let pal = Palette::auto(Stream::Stdout);
     if pkgs.is_empty() {
+        if pattern.is_some() {
+            crate::nawa_info_stderr!(
+                "no installed package matches {:?}",
+                pattern.unwrap_or_default()
+            );
+            std::process::exit(1);
+        }
         crate::nawa_info!("no packages installed in {}", ctx.root.display());
         return Ok(());
     }
-    let needle = pattern.map(|p| p.to_lowercase());
     // the header is always printed; Palette degrades to plain text when
     // colors are off, so there is no separate piped-output path
     println!(
@@ -294,14 +434,7 @@ pub(crate) fn cmd_query(
         pal.header(&format!("{:<6}", "REL")),
         pal.header("REASON"),
     );
-    let mut shown = 0usize;
     for p in pkgs {
-        if let Some(n) = &needle {
-            if !p.name.to_lowercase().contains(n) {
-                continue;
-            }
-        }
-        shown += 1;
         let reason = if p.reason == "explicit" {
             pal.ok(&p.reason)
         } else {
@@ -318,14 +451,21 @@ pub(crate) fn cmd_query(
             reason,
         );
     }
-    if shown == 0 {
-        crate::nawa_info_stderr!(
-            "no installed package matches {:?}",
-            pattern.unwrap_or_default()
-        );
-        std::process::exit(1);
-    }
     Ok(())
+}
+
+/// One installed package as a JSON object (the `query` shape).
+fn installed_json(e: &db::Entry) -> Value {
+    json!({
+        "name": e.name,
+        "version": e.version,
+        "rel": e.rel,
+        "arch": e.arch,
+        "reason": e.reason,
+        "install_date": e.install_date,
+        "size": json::size_or_null(e.size),
+        "run_deps": e.run,
+    })
 }
 
 pub(crate) fn cmd_files(ctx: &Ctx, name: &str) -> Result<()> {
@@ -571,3 +711,44 @@ pub(crate) fn cmd_complete_pkgs(ctx: &Ctx) -> Result<()> {
 }
 
 // ---- presentation helpers (unit-tested below) ------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(name: &str, version: &str) -> db::Entry {
+        db::Entry {
+            name: name.to_string(),
+            version: version.to_string(),
+            rel: 2,
+            arch: "x86_64".to_string(),
+            reason: "explicit".to_string(),
+            run: vec!["glibc".to_string()],
+            install_date: 1_700_000_000,
+            size: 4096,
+            artifact_sha256: String::new(),
+        }
+    }
+
+    #[test]
+    fn installed_json_shape_is_stable() {
+        let v = installed_json(&entry("curl", "8.9"));
+        assert_eq!(v["name"], "curl");
+        assert_eq!(v["version"], "8.9");
+        assert_eq!(v["rel"], 2);
+        assert_eq!(v["reason"], "explicit");
+        assert_eq!(v["size"], 4096);
+        assert_eq!(v["run_deps"], json!(["glibc"]));
+    }
+
+    #[test]
+    fn category_comes_from_the_tree_layout() {
+        let root = Path::new("/usr/share/nawa/recipes");
+        assert_eq!(
+            category_of(root, &root.join("gnome/nautilus")).as_deref(),
+            Some("gnome")
+        );
+        // a recipe directly under the root has no category
+        assert_eq!(category_of(root, &root.join("nautilus")), None);
+    }
+}

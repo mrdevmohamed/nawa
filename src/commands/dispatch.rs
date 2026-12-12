@@ -85,14 +85,15 @@ pub(crate) fn run(ctx: &Ctx, cmd: Cmd, track_package_changes: bool) -> (Result<(
 pub(crate) fn should_run_post_transaction_hooks(cmd: &Cmd) -> bool {
     match cmd {
         Cmd::Build { install, .. } => *install,
-        Cmd::Install { .. } | Cmd::Update { .. } | Cmd::Remove { .. } => true,
+        Cmd::Install { .. } | Cmd::Update { .. } => true,
+        Cmd::Remove { dry_run, .. } => !*dry_run,
         Cmd::Rollback { dry_run, .. } => !*dry_run,
         Cmd::Autoremove { dry_run, .. } => !*dry_run,
         Cmd::Upgrade { dry_run, .. } => !*dry_run,
         Cmd::Group { action } => match action {
             GroupCmd::Install { flags, .. } => !flags.dry_run,
             GroupCmd::Remove { .. } => true,
-            GroupCmd::List | GroupCmd::Info { .. } => false,
+            GroupCmd::List { .. } | GroupCmd::Info { .. } => false,
         },
         Cmd::History { action, .. } => {
             matches!(action, Some(HistoryCmd::Undo { .. }))
@@ -194,7 +195,7 @@ fn run_package_command(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             let mode = resolve_mode(source.build, source.from_repo, source.from.as_deref())?;
             cmd_install(ctx, &targets, &flags, no_deps, key, mode, source.repo)
         }
-        Cmd::Outdated => cmd_outdated(ctx),
+        Cmd::Outdated { from, json } => cmd_outdated(ctx, from.as_deref(), json),
         Cmd::Update {
             names,
             flags,
@@ -208,17 +209,24 @@ fn run_package_command(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             yes,
             build_deps,
         } => cmd_autoremove(ctx, dry_run, yes, build_deps),
-        Cmd::Search { term, glob } => cmd_search(ctx, &term, glob),
-        Cmd::Info { name } => cmd_info(ctx, &name),
+        Cmd::Search { term, glob, json } => cmd_search(ctx, &term, glob, json),
+        Cmd::Info { name, json } => cmd_info(ctx, &name, json),
         Cmd::Why { name, tree } => cmd_why(ctx, &name, tree),
         Cmd::Deps { name } => cmd_deps(ctx, &name),
         Cmd::DepsAll { include_installed } => cmd_deps_all(ctx, include_installed),
-        Cmd::Remove { name, force, yes } => cmd_remove(ctx, &name, force, yes),
+        Cmd::Remove {
+            names,
+            force,
+            dry_run,
+            yes,
+            json,
+        } => cmd_remove(ctx, &names, force, dry_run, yes, json),
         Cmd::Query {
             pattern,
             explicit,
             deps,
-        } => cmd_query(ctx, pattern.as_deref(), explicit, deps),
+            json,
+        } => cmd_query(ctx, pattern.as_deref(), explicit, deps, json),
         Cmd::Files { name } => cmd_files(ctx, &name),
         Cmd::Owner { file } => cmd_owner(ctx, &file),
         Cmd::Revdep {
@@ -242,11 +250,13 @@ fn run_package_command(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             no_suggest,
         ),
         Cmd::Upgrade {
+            names,
             repo,
             dry_run,
             force,
             allow_unsigned,
             yes,
+            json,
         } => {
             let repo_ref = resolve_repo(ctx, repo)?;
             crate::upgrade::upgrade(
@@ -258,6 +268,8 @@ fn run_package_command(ctx: &Ctx, cmd: Cmd) -> Result<()> {
                     force,
                     allow_unsigned,
                     yes,
+                    names,
+                    json,
                 },
             )
         }
@@ -351,12 +363,14 @@ fn run_repo_command(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             name,
             repo_id,
             info,
+            json,
         } => crate::commands::repositories::cmd_repoquery(
             &ctx.cfg,
             &ctx.root,
             &name,
             repo_id.as_deref(),
             info,
+            json,
         ),
         Cmd::Fetch {
             names,
@@ -386,8 +400,8 @@ fn run_repo_command(ctx: &Ctx, cmd: Cmd) -> Result<()> {
 fn run_admin_command(ctx: &Ctx, cmd: Cmd) -> Result<()> {
     match cmd {
         Cmd::Group { action } => match action {
-            GroupCmd::List => cmd_group_list(ctx),
-            GroupCmd::Info { id } => cmd_group_info(ctx, &id),
+            GroupCmd::List { available, json } => cmd_group_list(ctx, available, json),
+            GroupCmd::Info { id, json } => cmd_group_info(ctx, &id, json),
             GroupCmd::Install {
                 id,
                 with_optional,

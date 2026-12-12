@@ -29,9 +29,9 @@ The corresponding environment variables and configuration-file settings are docu
 | nawa install NAME... | Install packages by name, resolving dependencies by default. |
 | nawa install ARCHIVE... | Install one or more .nawa.tar.zst archives. Do not mix names and archives in one invocation. |
 | nawa update [NAME...] | Update installed packages whose recipe versions are newer. Defaults to building from source. |
-| nawa outdated | List installed packages with newer local recipes. |
-| nawa upgrade | Upgrade installed packages from a configured binary repository. |
-| nawa remove NAME | Remove an installed package. |
+| nawa outdated [--from recipes\|repo] | List installed packages with a newer version: from the local recipes, or from the binary repository with --from repo. |
+| nawa upgrade [NAME...] | Upgrade installed packages from a configured binary repository; with names, only those (plus required dependencies). |
+| nawa remove NAME... | Remove installed packages in one transaction, dependents first. --dry-run shows the plan and changes nothing. |
 | nawa autoremove | Remove dependencies that are no longer needed. |
 | nawa rollback NAME | Restore a package version recorded in its rollback state. Asks for confirmation unless --yes; --dry-run (or -n) shows what would be rolled back and changes nothing. |
 
@@ -77,6 +77,15 @@ Useful install/update options:
 | nawa revdep | Scan installed ELF files for missing libraries and interpreters. |
 
 For machine-readable reverse-dependency output, use nawa revdep --json. The command also accepts --lib-dir, --ignore, --unowned, and repeated --scan-dir options.
+
+## Machine-readable output (--json)
+
+search, info, query, outdated, repoquery, group list/info and the
+install/update/upgrade/remove plans accept --json: exactly one JSON
+document on stdout, progress on stderr, failures as a JSON error
+document on stderr. group list --available lists every group the
+repository publishes. See [Machine API](machine-api.md) for the schema
+and the polkit actions a GUI uses to run mutations through pkexec.
 
 ## Sources and recipes
 

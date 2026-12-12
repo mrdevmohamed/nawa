@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased — machine API (`--json`) for the Faseela store
+
+- `--json` on `search`, `info`, `query`, `outdated`, `repoquery`,
+  `group list`/`info` and the `install`/`update`/`group install`/
+  `upgrade`/`remove` plans: exactly one JSON document on stdout
+  (`"schema": 1`), status/progress lines on stderr, failures as a JSON
+  error document on stderr. Schema and contract: `docs/machine-api.md`.
+- `nawa upgrade [NAME...]` upgrades only the named packages (plus
+  dependencies the new versions require); no names keeps the old
+  upgrade-everything behaviour. Naming a package that is not installed
+  is an error.
+- `nawa outdated --from repo` lists updates against the binary
+  repository index (the `upgrade` truth) instead of the local recipes.
+- `nawa group list --available` lists every group the repository's
+  signed catalog publishes, marked with its installed state.
+- `nawa remove NAME...` removes several packages in one transaction,
+  dependents first, validating every name before removing anything;
+  `remove --dry-run` shows the plan. A dependent outside the removal
+  set now refuses the invocation up front instead of after the prompt.
+  `query PATTERN` with no match exits 1 even on an empty database.
+- Polkit actions for GUI privilege prompts ship in
+  `dist/polkit/org.faseela.nawa.policy`
+  (`org.faseela.nawa.install`/`remove`/`upgrade`/`sync`/`manage`,
+  install to `/usr/share/polkit-1/actions/`).
+- `revdep --json` keeps its document shape; its failures now use the
+  shared JSON error document.
+
 ## Unreleased — removed: migration subsystem and SystemPlan
 
 - The migration lifecycle is gone: `nawa system migrate` (list/show/status/
