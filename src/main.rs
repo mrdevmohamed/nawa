@@ -67,6 +67,9 @@ fn main() {
     } else {
         Verbosity::Normal
     });
+    // Machine-readable mode is decided by the subcommand's --json flag; set
+    // it before config loading so even a config error is a JSON document.
+    presentation::output::set_json_mode(cmd.wants_json());
     let overrides = Overrides {
         root,
         recipes,

@@ -12,6 +12,8 @@ use std::path::Path;
 use crate::adapters::config::Config;
 use crate::cli::CleanCategory;
 use crate::fetch::RepoRef;
+use crate::presentation::json;
+use serde_json::{json, Value};
 
 /// One configured repository (roadmap §8.2).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -175,6 +177,7 @@ pub(crate) fn cmd_repoquery(
     name: &str,
     repo_id: Option<&str>,
     info: bool,
+    json_out: bool,
 ) -> Result<()> {
     let repos = effective(cfg)?;
     let enabled: Vec<&RepoConfig> = repos
@@ -184,6 +187,7 @@ pub(crate) fn cmd_repoquery(
     if enabled.is_empty() {
         bail!("no enabled repositories to query");
     }
+    let mut results: Vec<Value> = Vec::new();
     let mut found = 0;
     for r in &enabled {
         let repo_ref = RepoRef::parse(&r.url)?;
@@ -202,7 +206,21 @@ pub(crate) fn cmd_repoquery(
         };
         if let Some(e) = index.find(name) {
             found += 1;
-            if info {
+            if json_out {
+                results.push(json!({
+                    "repository": r.id,
+                    "name": e.name,
+                    "version": e.version,
+                    "rel": e.rel,
+                    "arch": e.arch,
+                    "size": json::size_or_null(e.size),
+                    "installed_size": json::size_or_null(e.installed_size),
+                    "sha256": e.sha256,
+                    "file": e.file,
+                    "run_deps": e.rundeps,
+                    "provides": e.provides,
+                }));
+            } else if info {
                 println!("Package   : {}-{}-{}", e.name, e.version, e.rel);
                 println!("Repository: {}", r.id);
                 println!("Arch      : {}", e.arch);
@@ -223,6 +241,18 @@ pub(crate) fn cmd_repoquery(
                 );
             }
         }
+    }
+    if json_out {
+        let mut doc = json::document("repoquery");
+        doc.insert("name".to_string(), json!(name));
+        doc.insert("results".to_string(), Value::Array(results));
+        json::print_document(&Value::Object(doc));
+        if found == 0 {
+            // no match exits 1, as in the human form; the empty document
+            // above is still the whole stdout answer
+            std::process::exit(1);
+        }
+        return Ok(());
     }
     if found == 0 {
         bail!("no package {name:?} found in the enabled repositories");

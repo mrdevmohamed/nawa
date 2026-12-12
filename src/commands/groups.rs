@@ -12,14 +12,121 @@ use crate::fetch;
 use crate::groups;
 use crate::install;
 use crate::presentation::confirm;
+use crate::presentation::json;
 use crate::transaction;
 use crate::upgrade;
 use anyhow::{Context, Result};
+use serde_json::{json, Value};
 
 use anyhow::bail;
 
-pub(crate) fn cmd_group_list(ctx: &Ctx) -> Result<()> {
+/// Open the repository and return its signed group catalog, with the
+/// definition revision and source identity an install records. Shared by
+/// `group install` and `group list --available` so both read the catalog
+/// under exactly the same trust rules.
+fn open_group_catalog(
+    ctx: &Ctx,
+    allow_unsigned: bool,
+) -> Result<(groups::GroupCatalog, String, String)> {
+    let repo_url = ctx
+        .repo
+        .as_deref()
+        .filter(|url| !url.is_empty())
+        .with_context(|| "no repository configured; set repo in /etc/nawa/nawa.toml")?;
+    let repo_ref = fetch::RepoRef::parse(repo_url)?;
+    let open = upgrade::open_repo(&ctx.root, &repo_ref, allow_unsigned, false)
+        .with_context(|| format!("cannot read group metadata from repository {repo_url}"))?;
+    if open.signer_public.is_none() {
+        bail!("package groups require a repository index signed by a key in the configured trusted-key store");
+    }
+    let catalog = open.groups.clone().with_context(|| {
+        format!("repository {repo_url} does not publish groups.toml in its signed index")
+    })?;
+    let definition_revision = open
+        .index
+        .groups
+        .as_ref()
+        .map(|entry| entry.sha256.clone())
+        .unwrap_or_default();
+    let source_repository = open
+        .base_url
+        .clone()
+        .unwrap_or_else(|| open.dir.display().to_string());
+    Ok((catalog, definition_revision, source_repository))
+}
+
+pub(crate) fn cmd_group_list(ctx: &Ctx, available: bool, json_out: bool) -> Result<()> {
     let installed = groups::membership::load_all(&ctx.root)?;
+
+    if available {
+        let (catalog, _, _) = open_group_catalog(ctx, false)?;
+        let installed_ids: std::collections::HashSet<&str> =
+            installed.iter().map(|g| g.group_id.as_str()).collect();
+        if json_out {
+            let mut doc = json::document("group list");
+            doc.insert(
+                "groups".to_string(),
+                Value::Array(
+                    catalog
+                        .groups
+                        .iter()
+                        .map(|g| {
+                            json!({
+                                "id": g.id,
+                                "name": g.name,
+                                "description": g.description,
+                                "installed": installed_ids.contains(g.id.as_str()),
+                                "mandatory": g.mandatory,
+                                "default": g.default,
+                                "optional": g.optional,
+                            })
+                        })
+                        .collect(),
+                ),
+            );
+            json::print_document(&Value::Object(doc));
+            return Ok(());
+        }
+        let header = format!("{:<14}  {:<10}  {}", "ID", "Installed", "Name");
+        println!("{header}");
+        println!("{}", crate::presentation::table::separator(header.len()));
+        for g in &catalog.groups {
+            println!(
+                "{:<14}  {:<10}  {}",
+                g.id,
+                if installed_ids.contains(g.id.as_str()) {
+                    "yes"
+                } else {
+                    "no"
+                },
+                g.name
+            );
+        }
+        return Ok(());
+    }
+
+    if json_out {
+        let mut doc = json::document("group list");
+        doc.insert(
+            "groups".to_string(),
+            Value::Array(
+                installed
+                    .iter()
+                    .map(|g| {
+                        json!({
+                            "id": g.group_id,
+                            "installed": true,
+                            "installed_at": g.installed_at,
+                            "source_repository": g.source_repository,
+                            "packages": g.packages,
+                        })
+                    })
+                    .collect(),
+            ),
+        );
+        json::print_document(&Value::Object(doc));
+        return Ok(());
+    }
     if installed.is_empty() {
         crate::nawa_info!("no groups installed");
         return Ok(());
@@ -38,11 +145,36 @@ pub(crate) fn cmd_group_list(ctx: &Ctx) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn cmd_group_info(ctx: &Ctx, id: &str) -> Result<()> {
+pub(crate) fn cmd_group_info(ctx: &Ctx, id: &str, json_out: bool) -> Result<()> {
     groups::validate_group_id(id)?;
     let Some(g) = groups::membership::load(&ctx.root, id)? else {
         bail!("group {id} is not installed (install it with `nawa group install {id}`)");
     };
+    let db = db::Db::new(&ctx.root);
+    if json_out {
+        let mut packages = Vec::new();
+        for p in &g.packages {
+            let entry = db.entry(p)?;
+            packages.push(json!({
+                "name": p,
+                "installed": entry.is_some(),
+                "version": entry.as_ref().map(|e| format!("{}-{}", e.version, e.rel)),
+                "reason": entry.as_ref().map(|e| e.reason.clone()),
+            }));
+        }
+        let mut doc = json::document("group info");
+        doc.insert(
+            "group".to_string(),
+            json!({
+                "id": g.group_id,
+                "installed_at": g.installed_at,
+                "source_repository": g.source_repository,
+                "packages": packages,
+            }),
+        );
+        json::print_document(&Value::Object(doc));
+        return Ok(());
+    }
     println!("Group:     {} ({})", g.group_id, g.packages.len());
     println!(
         "Installed: {}",
@@ -51,7 +183,6 @@ pub(crate) fn cmd_group_info(ctx: &Ctx, id: &str) -> Result<()> {
     if !g.source_repository.is_empty() {
         println!("Source:    {}", g.source_repository);
     }
-    let db = db::Db::new(&ctx.root);
     println!();
     for p in &g.packages {
         let state = match db.entry(p)? {
@@ -74,24 +205,12 @@ pub(crate) fn cmd_group_install(
     with_optional: bool,
 ) -> Result<()> {
     groups::validate_group_id(id)?;
-    let repo_url = ctx
-        .repo
-        .as_deref()
-        .filter(|url| !url.is_empty())
-        .with_context(|| "no repository configured; set repo in /etc/nawa/nawa.toml")?;
-    let repo_ref = fetch::RepoRef::parse(repo_url)?;
-    let open = upgrade::open_repo(&ctx.root, &repo_ref, flags.allow_unsigned, false)
-        .with_context(|| format!("cannot read group metadata from repository {repo_url}"))?;
-    if open.signer_public.is_none() {
-        bail!("package groups require a repository index signed by a key in the configured trusted-key store");
-    }
-    let catalog = open.groups.as_ref().with_context(|| {
-        format!("repository {repo_url} does not publish groups.toml in its signed index")
-    })?;
+    let (catalog, definition_revision, source_repository) =
+        open_group_catalog(ctx, flags.allow_unsigned)?;
     let definition = catalog
         .find(id)
         .cloned()
-        .with_context(|| format!("repository {repo_url} has no group named {id}"))?;
+        .with_context(|| format!("the repository has no group named {id}"))?;
     let packages = definition.effective_packages(with_optional);
     if packages.is_empty() {
         bail!("group {id} has no packages selected for installation");
@@ -106,17 +225,6 @@ pub(crate) fn cmd_group_install(
              remove it first with `nawa group remove {id}`, then install it again"
         );
     }
-    let definition_revision = open
-        .index
-        .groups
-        .as_ref()
-        .map(|entry| entry.sha256.clone())
-        .unwrap_or_default();
-    let source_repository = open
-        .base_url
-        .clone()
-        .unwrap_or_else(|| open.dir.display().to_string());
-
     crate::nawa_info!(
         "installing group {} — {}{}",
         definition.name,

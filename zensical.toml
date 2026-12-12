@@ -14,6 +14,7 @@ nav = [
   { "Getting started" = "getting-started.md" },
   { "User guide" = [
     "commands.md",
+    "machine-api.md",
     "configuration.md",
     "recipes.md",
     "build-and-fetch.md",

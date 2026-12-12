@@ -142,8 +142,17 @@ pub(crate) enum Cmd {
         source: SourceFlags,
     },
 
-    /// List installed packages whose recipe has a newer version
-    Outdated,
+    /// List installed packages with a newer version available: from the
+    /// local recipes by default, or from the binary repository with
+    /// `--from repo` (the same truth `nawa upgrade` applies)
+    Outdated {
+        /// where to look for newer versions: recipes | repo
+        #[arg(long, value_name = "SOURCE")]
+        from: Option<String>,
+        /// machine-readable output: one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
 
     /// Update installed packages whose local recipes are newer; defaults to building
     /// from source, with an optional repository source
@@ -176,10 +185,18 @@ pub(crate) enum Cmd {
         /// Match the name against a glob pattern (`*` and `?`), not a substring
         #[arg(long)]
         glob: bool,
+        /// machine-readable output: one JSON document on stdout
+        #[arg(long)]
+        json: bool,
     },
 
     /// Show everything known about a recipe and its installed state
-    Info { name: String },
+    Info {
+        name: String,
+        /// machine-readable output: one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
 
     /// Show which installed packages (and, with --tree, which recipes)
     /// depend on a package — the reverse of `deps`
@@ -208,15 +225,25 @@ pub(crate) enum Cmd {
         include_installed: bool,
     },
 
-    /// Remove an installed package (asks for confirmation unless --yes)
+    /// Remove installed packages (asks for confirmation unless --yes)
     Remove {
-        name: String,
-        /// remove even if other packages depend on it
+        /// packages to remove, dependents first; a package another
+        /// installed package still needs blocks the whole removal
+        /// unless that dependent is removed in the same invocation
+        #[arg(required = true)]
+        names: Vec<String>,
+        /// remove even if other packages depend on them
         #[arg(long)]
         force: bool,
+        /// show what would be removed, change nothing
+        #[arg(short = 'n', long)]
+        dry_run: bool,
         /// do not ask for confirmation (non-interactive runs REQUIRE this)
         #[arg(short = 'y', long)]
         yes: bool,
+        /// machine-readable output: one JSON document on stdout
+        #[arg(long)]
+        json: bool,
     },
 
     /// List installed packages (optionally filtered by name substring)
@@ -230,6 +257,9 @@ pub(crate) enum Cmd {
         /// only packages that were installed as dependencies
         #[arg(short = 'd', long)]
         deps: bool,
+        /// machine-readable output: one JSON document on stdout
+        #[arg(long)]
+        json: bool,
     },
 
     /// List files owned by an installed package
@@ -356,8 +386,12 @@ pub(crate) enum Cmd {
     Trust { keyfile: PathBuf },
 
     /// Upgrade installed packages from a repository (index.toml); shows the
-    /// plan and asks for confirmation unless --yes is passed
+    /// plan and asks for confirmation unless --yes is passed. With package
+    /// names, only those packages are upgraded (plus any dependencies the
+    /// new versions require); without names, everything outdated is.
     Upgrade {
+        /// only upgrade these packages (default: every outdated one)
+        names: Vec<String>,
         /// Repository directory or http(s) URL containing index.toml
         /// (default: the `repo` key in nawa.toml / $NAWA_REPO / built-in)
         #[arg(long)]
@@ -374,6 +408,9 @@ pub(crate) enum Cmd {
         /// do not ask for confirmation (non-interactive runs REQUIRE this)
         #[arg(short = 'y', long)]
         yes: bool,
+        /// machine-readable output: the plan as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
     },
 
     /// Roll a package back to the version recorded in its undo log
@@ -447,6 +484,9 @@ pub(crate) enum Cmd {
         /// full package info instead of a one-line result
         #[arg(long)]
         info: bool,
+        /// machine-readable output: one JSON document on stdout
+        #[arg(long)]
+        json: bool,
     },
 
     /// Garbage-collect caches, keeping everything referenced
@@ -614,6 +654,13 @@ pub(crate) struct PlanFlags {
     /// (`nawa fetch` populates them); also settable through `NAWA_OFFLINE`
     #[arg(long)]
     pub(crate) offline: bool,
+    /// Machine-readable output: the plan as one JSON document on stdout
+    /// (progress and summaries move to stderr). With `--dry-run` nothing
+    /// is built or installed; without it the plan document is printed
+    /// before applying. A GUI store confirms from the dry-run plan, then
+    /// re-runs with `--yes --from-repo`.
+    #[arg(long)]
+    pub(crate) json: bool,
 }
 
 impl Cmd {
@@ -639,7 +686,14 @@ impl Cmd {
                     Request::InstallByName
                 }
             }
-            Cmd::Remove { .. } | Cmd::Autoremove { .. } | Cmd::History { .. } => Request::MutateDb,
+            Cmd::Remove { dry_run, .. } => {
+                if *dry_run {
+                    Request::ReadDb
+                } else {
+                    Request::MutateDb
+                }
+            }
+            Cmd::Autoremove { .. } | Cmd::History { .. } => Request::MutateDb,
             // a dry-run rollback only reads the undo record and the db
             Cmd::Rollback { dry_run, .. } => {
                 if *dry_run {
@@ -655,7 +709,7 @@ impl Cmd {
             Cmd::Build { .. } | Cmd::Update { .. } => Request::PerStep,
             // fetch and recipe check never touch the package database
             Cmd::Fetch { .. } | Cmd::Recipe { .. } => Request::NoDb,
-            Cmd::Outdated => Request::ReadDb,
+            Cmd::Outdated { .. } => Request::ReadDb,
             Cmd::Query { .. }
             | Cmd::Info { .. }
             | Cmd::Why { .. }
@@ -681,7 +735,7 @@ impl Cmd {
             // acquires short per-transaction locks itself. Holding an
             // outer lock here would deadlock that path.
             Cmd::Group { action } => match action {
-                GroupCmd::List | GroupCmd::Info { .. } | GroupCmd::Install { .. } => {
+                GroupCmd::List { .. } | GroupCmd::Info { .. } | GroupCmd::Install { .. } => {
                     Request::InstallByName
                 }
                 GroupCmd::Remove { .. } => Request::GroupRemove,
@@ -694,6 +748,29 @@ impl Cmd {
             | Cmd::SandboxInit { .. }
             | Cmd::SandboxProbe { .. }
             | Cmd::External(_) => Request::NoDb,
+        }
+    }
+
+    /// Whether this invocation asked for machine-readable output
+    /// (`--json`): stdout then carries exactly one JSON document and
+    /// failures are JSON error documents (see `presentation::json`).
+    pub(crate) fn wants_json(&self) -> bool {
+        match self {
+            Cmd::Install { flags, .. } | Cmd::Update { flags, .. } => flags.json,
+            Cmd::Outdated { json, .. }
+            | Cmd::Search { json, .. }
+            | Cmd::Info { json, .. }
+            | Cmd::Remove { json, .. }
+            | Cmd::Query { json, .. }
+            | Cmd::Revdep { json, .. }
+            | Cmd::Upgrade { json, .. }
+            | Cmd::Repoquery { json, .. } => *json,
+            Cmd::Group { action } => match action {
+                GroupCmd::List { json, .. } | GroupCmd::Info { json, .. } => *json,
+                GroupCmd::Install { flags, .. } => flags.json,
+                GroupCmd::Remove { .. } => false,
+            },
+            _ => false,
         }
     }
 }
@@ -713,10 +790,25 @@ pub(crate) enum RecipeCmd {
 
 #[derive(Subcommand)]
 pub(crate) enum GroupCmd {
-    /// List installed groups
-    List,
+    /// List installed groups (with --available: every group the
+    /// repository publishes, marked with its installed state)
+    List {
+        /// list the groups available in the repository instead of the
+        /// installed ones (requires the signed group catalog, like
+        /// `group install`)
+        #[arg(long)]
+        available: bool,
+        /// machine-readable output: one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
     /// Show a group's recorded membership
-    Info { id: String },
+    Info {
+        id: String,
+        /// machine-readable output: one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
     /// Install a group's packages through the normal planner
     Install {
         id: String,
@@ -980,5 +1072,61 @@ mod tests {
             };
             assert_eq!(source.from.as_deref(), Some("repo"));
         }
+    }
+
+    #[test]
+    fn machine_api_flags_parse_and_report_wants_json() {
+        // every --json spelling is recognised by wants_json
+        for args in [
+            ["search", "zip", "--json"].as_slice(),
+            ["info", "zip", "--json"].as_slice(),
+            ["query", "--json"].as_slice(),
+            ["outdated", "--json"].as_slice(),
+            ["outdated", "--from", "repo", "--json"].as_slice(),
+            ["repoquery", "zip", "--json"].as_slice(),
+            ["install", "--from-repo", "--dry-run", "--json", "zip"].as_slice(),
+            ["update", "--json"].as_slice(),
+            ["remove", "--dry-run", "--json", "zip"].as_slice(),
+            ["upgrade", "--dry-run", "--json"].as_slice(),
+            ["group", "list", "--available", "--json"].as_slice(),
+            ["group", "info", "dev", "--json"].as_slice(),
+            ["group", "install", "dev", "--dry-run", "--json"].as_slice(),
+        ] {
+            assert!(parse_cmd(args).wants_json(), "{args:?} wants json");
+        }
+        for args in [
+            ["search", "zip"].as_slice(),
+            ["remove", "zip"].as_slice(),
+            ["upgrade"].as_slice(),
+            ["group", "list"].as_slice(),
+        ] {
+            assert!(!parse_cmd(args).wants_json(), "{args:?} is human output");
+        }
+    }
+
+    #[test]
+    fn remove_takes_several_names_and_upgrade_takes_optional_names() {
+        assert!(matches!(
+            parse_cmd(&["remove", "a", "b", "-n", "-y"]),
+            Cmd::Remove { names, dry_run: true, yes: true, .. } if names == ["a", "b"]
+        ));
+        assert!(Cli::try_parse_from(["nawa", "remove"]).is_err());
+        assert!(matches!(
+            parse_cmd(&["upgrade", "curl", "zlib", "-n"]),
+            Cmd::Upgrade { names, dry_run: true, .. } if names == ["curl", "zlib"]
+        ));
+        assert!(matches!(
+            parse_cmd(&["upgrade"]),
+            Cmd::Upgrade { names, .. } if names.is_empty()
+        ));
+        // a dry-run remove is a read-only lock, like upgrade --dry-run
+        assert_eq!(
+            lock_need(&parsed_request(&["remove", "curl", "--dry-run"])),
+            Some(crate::application::lifecycle::LockNeed::Shared)
+        );
+        assert_eq!(
+            lock_need(&parsed_request(&["remove", "curl"])),
+            Some(crate::application::lifecycle::LockNeed::Exclusive)
+        );
     }
 }

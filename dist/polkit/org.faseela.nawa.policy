@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!--
+  Polkit actions for nawa, so a GUI store can run privileged operations
+  through pkexec with a proper authentication prompt instead of asking
+  for a root shell:
+
+      pkexec /usr/bin/nawa install (from-repo, yes) NAME...
+      pkexec /usr/bin/nawa remove (yes) NAME...
+      pkexec /usr/bin/nawa upgrade (yes) [NAME...]
+      pkexec /usr/bin/nawa sync
+
+  pkexec selects the action whose org.freedesktop.policykit.exec.path
+  matches the program and whose exec.argv1 (when present) matches the
+  first argument, so each verb gets its own prompt and policy. Any other
+  nawa invocation falls back to org.faseela.nawa.manage.
+
+  Install path: /usr/share/polkit-1/actions/org.faseela.nawa.policy
+  The exec.path annotations assume the binary is /usr/bin/nawa; adjust
+  them if the package installs it elsewhere, or pkexec will silently use
+  the generic org.freedesktop.policykit.exec action instead.
+-->
+<policyconfig>
+  <vendor>Faseela</vendor>
+  <vendor_url>https://github.com/mrdevmohamed/nawa</vendor_url>
+  <icon_name>system-software-install</icon_name>
+
+  <action id="org.faseela.nawa.install">
+    <description>Install software packages</description>
+    <message>Authentication is required to install software packages</message>
+    <icon_name>system-software-install</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/nawa</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">install</annotate>
+  </action>
+
+  <action id="org.faseela.nawa.remove">
+    <description>Remove software packages</description>
+    <message>Authentication is required to remove software packages</message>
+    <icon_name>system-software-install</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/nawa</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">remove</annotate>
+  </action>
+
+  <action id="org.faseela.nawa.upgrade">
+    <description>Upgrade software packages</description>
+    <message>Authentication is required to upgrade software packages</message>
+    <icon_name>system-software-update</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/nawa</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">upgrade</annotate>
+  </action>
+
+  <action id="org.faseela.nawa.sync">
+    <description>Refresh the package recipes</description>
+    <message>Authentication is required to refresh the package recipes</message>
+    <icon_name>system-software-update</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/nawa</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">sync</annotate>
+  </action>
+
+  <action id="org.faseela.nawa.manage">
+    <description>Manage software packages</description>
+    <message>Authentication is required to manage software packages</message>
+    <icon_name>system-software-install</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/nawa</annotate>
+  </action>
+</policyconfig>

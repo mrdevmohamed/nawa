@@ -24,6 +24,7 @@ const ALLOWLIST: &[&str] = &[
     "src/commands/sandbox.rs",      // PASS/FAIL/ERROR probe markers
     "src/commands/system.rs",       // rendered system lines
     "src/fetch/http.rs",            // download progress (eprint!/\r)
+    "src/presentation/json.rs",     // the one --json document on stdout
     "src/undo.rs",                  // undo listing rows
     "src/upgrade/mod.rs",           // print_plan rows + assessment lines
 ];

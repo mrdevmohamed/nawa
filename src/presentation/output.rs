@@ -8,7 +8,7 @@ use anstream::{AutoStream, ColorChoice};
 use anstyle::{AnsiColor, Style};
 use std::fmt;
 use std::io::{self, Write};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 /// How much output the process prints: `--quiet` (errors and summaries
 /// only), the default, or `--verbose` (timings, cache decisions, full
@@ -49,6 +49,22 @@ pub(crate) fn is_verbose() -> bool {
 /// True when `--quiet` was requested.
 pub(crate) fn is_quiet() -> bool {
     verbosity() == Verbosity::Quiet
+}
+
+/// Machine-readable mode (`--json`): stdout carries exactly one JSON
+/// document, so every human status line — including the informational and
+/// success lines that normally go to stdout — is redirected to stderr.
+/// Set once from `main`, like verbosity.
+static JSON_MODE: AtomicBool = AtomicBool::new(false);
+
+/// Set machine-readable mode (call once at startup).
+pub(crate) fn set_json_mode(on: bool) {
+    JSON_MODE.store(on, Ordering::SeqCst);
+}
+
+/// True when `--json` was requested for this invocation.
+pub(crate) fn json_mode() -> bool {
+    JSON_MODE.load(Ordering::SeqCst)
 }
 
 /// Whether a message of `level` is shown at `verbosity`: quiet keeps
@@ -135,6 +151,8 @@ fn emit_to(level: Level, args: fmt::Arguments<'_>, stderr: bool) {
     if !visible(level, verbosity()) {
         return;
     }
+    // In --json mode stdout is reserved for the one JSON document.
+    let stderr = stderr || json_mode();
     if stderr {
         let raw = io::stderr();
         let choice = color_choice(&raw);
