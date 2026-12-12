@@ -2,6 +2,20 @@
 
 ## Unreleased — machine API (`--json`) for the Faseela store
 
+- Dry-run plans no longer need write access to the package database:
+  `install`/`update`/`group install --dry-run` used to open a
+  transaction under the exclusive database lock before showing the
+  plan, so an unprivileged GUI failed with "cannot open the package
+  database lock /var/lib/nawa/lock — Permission denied" on any system
+  where the lock is root-owned. Dry-run plans are now plain reads
+  under a shared lock (opened read-only; no transaction, no journal,
+  no hook retry), as `remove`/`upgrade`/`rollback --dry-run` already
+  were; `autoremove --dry-run` and `history` listing likewise moved
+  from the exclusive lock to the shared one, and
+  `install <archive> --dry-run` now actually changes nothing instead
+  of installing. Privileged applies keep the exclusive lock
+  unchanged.
+
 - Concurrent read commands refreshing the same repository cache no
   longer break each other: the index/signature refresh (and the
   freshness marker, archive signature and sync revision writes) used

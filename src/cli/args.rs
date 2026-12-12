@@ -675,9 +675,14 @@ impl Cmd {
         match self {
             // installing archives holds the lock for the whole command;
             // installing by name builds first, so (like `build --install`)
-            // it locks around each install step only
-            Cmd::Install { targets, .. } => {
-                if targets
+            // it locks around each install step only. A dry-run plan is a
+            // read either way: shared lock, so an unprivileged GUI can plan
+            // against a root-owned database (the shared lock opens the lock
+            // file read-only and never needs write access to it).
+            Cmd::Install { targets, flags, .. } => {
+                if flags.dry_run {
+                    Request::ReadDb
+                } else if targets
                     .iter()
                     .all(|t| crate::adapters::pathutil::is_archive_arg(t))
                 {
@@ -693,7 +698,18 @@ impl Cmd {
                     Request::MutateDb
                 }
             }
-            Cmd::Autoremove { .. } | Cmd::History { .. } => Request::MutateDb,
+            Cmd::Autoremove { dry_run, .. } => {
+                if *dry_run {
+                    Request::ReadDb
+                } else {
+                    Request::MutateDb
+                }
+            }
+            // listing/inspecting history is a read; only undo mutates
+            Cmd::History { action, .. } => match action {
+                Some(HistoryCmd::Undo { .. }) => Request::MutateDb,
+                _ => Request::ReadDb,
+            },
             // a dry-run rollback only reads the undo record and the db
             Cmd::Rollback { dry_run, .. } => {
                 if *dry_run {
@@ -705,8 +721,15 @@ impl Cmd {
             Cmd::Upgrade { dry_run, .. } => Request::Upgrade { dry_run: *dry_run },
             // `build --install` / `update` lock themselves around the install
             // step only (holding the db lock through a full build would starve
-            // readers)
-            Cmd::Build { .. } | Cmd::Update { .. } => Request::PerStep,
+            // readers); a dry-run update plan is a read under a shared lock
+            Cmd::Build { .. } => Request::PerStep,
+            Cmd::Update { flags, .. } => {
+                if flags.dry_run {
+                    Request::ReadDb
+                } else {
+                    Request::PerStep
+                }
+            }
             // fetch and recipe check never touch the package database
             Cmd::Fetch { .. } | Cmd::Recipe { .. } => Request::NoDb,
             Cmd::Outdated { .. } => Request::ReadDb,
@@ -733,10 +756,17 @@ impl Cmd {
             | Cmd::CompletePkgs => Request::NoDb,
             // Group install delegates to the ordinary install path, which
             // acquires short per-transaction locks itself. Holding an
-            // outer lock here would deadlock that path.
+            // outer lock there would deadlock that path — except a dry-run
+            // plan, which takes no per-step locks and is a plain read.
+            // List/info only read membership and installed state.
             Cmd::Group { action } => match action {
-                GroupCmd::List { .. } | GroupCmd::Info { .. } | GroupCmd::Install { .. } => {
-                    Request::InstallByName
+                GroupCmd::List { .. } | GroupCmd::Info { .. } => Request::ReadDb,
+                GroupCmd::Install { flags, .. } => {
+                    if flags.dry_run {
+                        Request::ReadDb
+                    } else {
+                        Request::InstallByName
+                    }
                 }
                 GroupCmd::Remove { .. } => Request::GroupRemove,
             },
@@ -965,6 +995,42 @@ mod tests {
         );
         assert_eq!(
             lock_need(&parsed_request(&["group", "remove", "dev"])),
+            Some(crate::application::lifecycle::LockNeed::Exclusive)
+        );
+    }
+
+    #[test]
+    fn every_dry_run_plan_is_a_shared_read() {
+        // A plan must work unprivileged against a root-owned database:
+        // shared lock (opened read-only), never exclusive, never the
+        // per-step path that opens a transaction.
+        for args in [
+            ["install", "--dry-run", "curl"].as_slice(),
+            ["install", "--dry-run", "build/out/curl-8.9-1.nawa.tar.zst"].as_slice(),
+            ["update", "--dry-run"].as_slice(),
+            ["group", "install", "dev", "--dry-run"].as_slice(),
+            ["remove", "curl", "--dry-run"].as_slice(),
+            ["upgrade", "--dry-run"].as_slice(),
+            ["rollback", "curl", "--dry-run"].as_slice(),
+            ["autoremove", "--dry-run"].as_slice(),
+            ["group", "list"].as_slice(),
+            ["group", "info", "dev"].as_slice(),
+            ["history"].as_slice(),
+        ] {
+            assert_eq!(
+                lock_need(&parsed_request(args)),
+                Some(crate::application::lifecycle::LockNeed::Shared),
+                "{args:?} is a read",
+            );
+        }
+        // the applying forms keep their writer locks
+        assert_eq!(lock_need(&parsed_request(&["update"])), None);
+        assert_eq!(
+            lock_need(&parsed_request(&["autoremove"])),
+            Some(crate::application::lifecycle::LockNeed::Exclusive)
+        );
+        assert_eq!(
+            lock_need(&parsed_request(&["history", "undo", "3"])),
             Some(crate::application::lifecycle::LockNeed::Exclusive)
         );
     }

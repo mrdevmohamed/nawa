@@ -80,13 +80,15 @@ struct InstallRequest<'a> {
 ///
 /// The caller owns the transaction (`op`), the confirmation policy (through
 /// `ui`) and the summary rendering; this function reports what happened
-/// instead of printing it.
+/// instead of printing it. A dry run passes `op: None`: it opens no
+/// transaction and writes no journal, so it needs no write access to the
+/// package database at all.
 pub(crate) fn apply_transaction(
     ctx: &Ctx,
     plan: &plan::Plan,
     extras: &[repo::RepoEntry],
     sourcing: &Sourcing,
-    op: &mut transaction::OperationHandle,
+    mut op: Option<&mut transaction::OperationHandle>,
     request: &ApplyRequest<'_>,
     ui: &UserInteraction,
 ) -> Result<Applied> {
@@ -186,7 +188,9 @@ pub(crate) fn apply_transaction(
                         source,
                     },
                     sourcing.open.as_ref(),
-                    op,
+                    op.as_deref_mut().context(
+                        "internal: applying a plan without a transaction — please report this as a bug",
+                    )?,
                     ui,
                 )
             })(),
@@ -227,7 +231,9 @@ pub(crate) fn apply_transaction(
                         source: "repository",
                     },
                     sourcing.open.as_ref(),
-                    op,
+                    op.as_deref_mut().context(
+                        "internal: applying a plan without a transaction — please report this as a bug",
+                    )?,
                     ui,
                 )
             })(),
@@ -944,7 +950,7 @@ mod tests {
         ui: &UserInteraction,
     ) -> Result<Applied> {
         let mut op = no_history();
-        apply_transaction(ctx, plan, extras, sourcing, &mut op, request, ui)
+        apply_transaction(ctx, plan, extras, sourcing, Some(&mut op), request, ui)
     }
 
     #[test]

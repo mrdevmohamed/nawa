@@ -73,6 +73,13 @@ pub(crate) fn cmd_install_with_why(
         if flags.json {
             bail!("--json plans are for package names; archive installs have no plan document (install by name, or drop --json)");
         }
+        if flags.dry_run {
+            for t in targets {
+                crate::nawa_info!("would install archive {t}");
+            }
+            crate::nawa_info!("dry run — nothing changed");
+            return Ok(());
+        }
         for t in targets {
             install_archive_file(
                 ctx,
@@ -147,9 +154,11 @@ pub(crate) fn cmd_install_with_why(
     // Complete interrupted (or legacy, untracked) hooks before consulting the
     // repository. A retry must work for binary-only packages even if the
     // repository is temporarily unavailable, and must not reinstall payloads.
+    // A dry run never retries a hook: that is a mutation under the exclusive
+    // lock, and a plan must stay a read an unprivileged user can make.
     let mut remaining_targets = Vec::new();
     for t in targets {
-        if installed.contains_key(t) && install::hook_needs_retry(&ctx.root, t)? {
+        if !flags.dry_run && installed.contains_key(t) && install::hook_needs_retry(&ctx.root, t)? {
             crate::nawa_info!("retrying incomplete post-install hook for {t}");
             let _lock = lock::acquire(&ctx.root, lock::Mode::Exclusive)?;
             // repair a killed transaction before touching package state; this
@@ -239,6 +248,27 @@ pub(crate) fn cmd_install_with_why(
         }
         return Ok(());
     }
+    // A dry-run plan opens no transaction and takes no exclusive lock: the
+    // whole command already runs under the shared read lock (see
+    // `Cmd::lock_request`), which an unprivileged user can hold on a
+    // root-owned database. Opening a transaction here — journal writes
+    // under the exclusive lock — is what used to make store install plans
+    // fail with "cannot open the package database lock … Permission denied".
+    if flags.dry_run {
+        let build = |ctx: &Ctx, it: &plan::Item, n: usize, total: usize| {
+            build_one(ctx, it, flags, n, total)
+        };
+        let request = ApplyRequest {
+            build: &build,
+            force: flags.force,
+            allow_unsigned: flags.allow_unsigned,
+            dry_run: true,
+            extras_why: target_why,
+        };
+        let ui = interaction(flags.yes, flags.json, true);
+        apply_transaction(ctx, &plan, &extras, &sourcing, None, &request, &ui)?;
+        return Ok(());
+    }
     // one transaction for the whole command (roadmap §5.1): the id is
     // allocated under the exclusive db lock inside begin_operation
     let repo_ids: Vec<String> = sourcing
@@ -274,7 +304,8 @@ pub(crate) fn cmd_install_with_why(
             extras_why: target_why,
         };
         let ui = interaction(flags.yes, flags.json, flags.dry_run);
-        let result = apply_transaction(ctx, &plan, &extras, &sourcing, &mut op, &request, &ui);
+        let result =
+            apply_transaction(ctx, &plan, &extras, &sourcing, Some(&mut op), &request, &ui);
         let outcome = match result {
             Ok(applied) => applied,
             Err(err) => {
@@ -705,6 +736,24 @@ pub(crate) fn cmd_update(
         return Ok(());
     }
 
+    // A dry-run update plan is a read under the shared lock (see
+    // `Cmd::lock_request`): no transaction, no exclusive lock.
+    if flags.dry_run {
+        let build = |ctx: &Ctx, it: &plan::Item, n: usize, total: usize| {
+            build_one(ctx, it, flags, n, total)
+        };
+        let request = ApplyRequest {
+            build: &build,
+            force: flags.force,
+            allow_unsigned: flags.allow_unsigned,
+            dry_run: true,
+            extras_why: plan::Why::Update,
+        };
+        let ui = interaction(flags.yes, flags.json, true);
+        apply_transaction(ctx, &plan, &extras, &sourcing, None, &request, &ui)?;
+        return Ok(());
+    }
+
     let repo_ids: Vec<String> = sourcing
         .open
         .as_ref()
@@ -733,7 +782,7 @@ pub(crate) fn cmd_update(
         extras_why: plan::Why::Update,
     };
     let ui = interaction(flags.yes, flags.json, flags.dry_run);
-    let result = apply_transaction(ctx, &plan, &extras, &sourcing, &mut op, &request, &ui);
+    let result = apply_transaction(ctx, &plan, &extras, &sourcing, Some(&mut op), &request, &ui);
     let changed: Vec<String> = plan
         .items
         .iter()
