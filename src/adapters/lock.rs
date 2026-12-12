@@ -6,8 +6,17 @@
 //!   exits (crash, SIGKILL, power-off), so there are no stale locks.
 //! * Writers (`install`, `remove`, `upgrade`, `rollback`) take it
 //!   **exclusively** and hold it for the whole command, including hooks.
-//!   Readers (`query`, `files`, `owner`, `deps`) take it **shared**, so they
-//!   never see a half-applied transaction but do not block each other.
+//!   Readers (`query`, `files`, `owner`, `deps`) and every dry-run plan
+//!   (`install`/`update`/`group install`/`remove`/`upgrade`/`autoremove`
+//!   `--dry-run`) take it **shared**, so they never see a half-applied
+//!   transaction but do not block each other. A shared lock opens the lock
+//!   file read-only when it is not writable, so an unprivileged plan works
+//!   against a root-owned database; if the lock file cannot be opened at
+//!   all, the read proceeds unlocked (best-effort) rather than failing.
+//!   The guarantee is therefore: with a readable lock file, a plan reads a
+//!   snapshot no writer can change underneath it (writers wait); without
+//!   one, a concurrent apply may make the plan stale, but the plan still
+//!   only reads — it opens no transaction and writes no journal.
 //! * A second nawa waits (and says who it is waiting for). Set
 //!   `NAWA_LOCK_TIMEOUT=<seconds>` to give up instead of waiting forever.
 //! * Hooks run by a package are children of the nawa that holds the lock and

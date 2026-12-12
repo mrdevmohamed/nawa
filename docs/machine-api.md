@@ -176,7 +176,16 @@ still require this one.
 ## Privileges (polkit)
 
 Reads (`search`, `info`, `query`, `outdated`, `repoquery`,
-`group list`) need no privileges. Repository metadata is normally
+`group list`) need no privileges. Dry-run plans
+(`install`/`update`/`group install`/`remove`/`upgrade`/`autoremove`
+with `--dry-run`) are reads too: they hold the package-database lock
+shared (opened read-only, so a root-owned `/var/lib/nawa/lock` is
+fine), open no transaction and write no journal, so an unprivileged
+GUI can always prepare a plan. A concurrent privileged apply waits
+for the plan's shared lock rather than changing the database under
+it; only if the lock file cannot be opened at all does a plan read
+unlocked, in which case it may be stale but still changes nothing.
+Repository metadata is normally
 cached under `<root>/var/cache/nawa/remote/<key>`; when that system
 cache is not writable by the calling user (the fresh-system case,
 where it is root-owned or absent), read-only commands — including
