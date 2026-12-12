@@ -46,15 +46,16 @@ pub(crate) use crate::adapters::checksum::{sha256_of_file, verify_sha256};
 pub(crate) use cache::{candidate_urls, candidate_urls_with, unique_part_path};
 pub(crate) use cache::{
     digest_cache_dir, download_cached, download_cached_with_mirrors, download_content_addressed,
-    lock_digest_entry, remote_cache_dir, resolve_remote_cache_dir, user_remote_cache_dir,
-    user_remote_cache_root, RemoteCacheAccess, RepoRef,
+    ensure_writable_dir, lock_digest_entry, remote_cache_dir, resolve_remote_cache_dir,
+    system_recipes_cache_dir, user_recipes_cache_dir, user_recipes_cache_root,
+    user_remote_cache_dir, user_remote_cache_root, RemoteCacheAccess, RepoRef,
 };
 #[cfg(test)]
 pub(crate) use extract::SourceFormat;
 pub(crate) use extract::{
     detect_source_format, extract_source_archive, extract_source_archive_stripped,
 };
-pub(crate) use http::{download, download_opt, offline, set_offline};
+pub(crate) use http::{download, download_opt, offline, offline_from_env, set_offline};
 #[cfg(test)]
 pub(crate) use http::{
     is_retryable, progress_label, progress_line, redact_url, redirect_target, validate_offline,

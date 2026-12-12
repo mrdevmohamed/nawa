@@ -5,7 +5,7 @@ use crate::adapters::db;
 use crate::adapters::humanize::format_size;
 use crate::adapters::lock;
 use crate::adapters::pathutil::is_archive_arg;
-use crate::application::context::Ctx;
+use crate::application::context::{Ctx, ReadOpts};
 use crate::application::features::package::apply_transaction::{
     apply_transaction, archive_name_of, Applied, ApplyRequest,
 };
@@ -103,7 +103,40 @@ pub(crate) fn cmd_install_with_why(
         bail!("--key only applies to archive files (package names come from the repository or are built locally)");
     }
 
-    let known = ctx.load_all()?;
+    // where packages come from: flag > install_mode (env / nawa.toml / default)
+    let mode = mode.unwrap_or(ctx.install_mode);
+    let repo_url = repo.or_else(|| ctx.repo.clone());
+    // A dry-run plan is a read: on a fresh system it may fetch the
+    // signed recipes bundle into the per-user cache. Applying (and any
+    // source build it drives) reads the configured tree only — never
+    // the user-writable cache — and binary repository installs keep
+    // working with no tree at all.
+    let known = if flags.dry_run {
+        match ctx.load_all_read(&ReadOpts::plan(
+            flags.allow_unsigned,
+            repo_url.as_deref(),
+            flags.offline,
+        )) {
+            Ok(known) => known,
+            // A binary plan needs only repository metadata; when the
+            // recipes bundle cannot be fetched (offline, cold cache)
+            // plan from the index alone instead of failing a plan that
+            // used to work. Building from source has no such fallback.
+            Err(e) if mode != InstallMode::Build => {
+                crate::nawa_note_stderr!(
+                    "could not fetch the recipe tree ({e:#}); planning from \
+                     repository metadata only"
+                );
+                std::collections::BTreeMap::new()
+            }
+            Err(e) => return Err(e),
+        }
+    } else {
+        if mode == InstallMode::Build {
+            ctx.require_system_recipes("building from source")?;
+        }
+        ctx.load_all()?
+    };
     let installed = installed_map(ctx)?;
 
     // The effective target profile is an explicit plan input (§8.1). An
@@ -140,9 +173,6 @@ pub(crate) fn cmd_install_with_why(
         return Ok(());
     }
 
-    // where packages come from: flag > install_mode (env / nawa.toml / default)
-    let mode = mode.unwrap_or(ctx.install_mode);
-    let repo_url = repo.or_else(|| ctx.repo.clone());
     let (sourcing, sourcing_notes) = plan_execution::open_sourcing(
         ctx,
         mode,
@@ -172,7 +202,19 @@ pub(crate) fn cmd_install_with_why(
     for notice in &notices {
         notice.emit();
     }
-    let outcome = planned?;
+    // Applying with no system tree: a target the repository cannot
+    // provide has no recipe to build from. Say so honestly (and how to
+    // fix it) instead of a bare "no recipe for …".
+    let outcome = planned.map_err(|e| {
+        if !ctx.system_recipes_present() && format!("{e:#}").contains("no recipe for") {
+            e.context(format!(
+                "no recipes under {} — the repository does not provide every                  target and there is no system recipe tree to build from                  (run `nawa sync` privileged to install it; read-only plans                  use the per-user recipes cache, applies never do)",
+                ctx.recipes.display()
+            ))
+        } else {
+            e
+        }
+    })?;
     let plan = outcome.plan;
     let extras = outcome.extras;
     if plan.items.is_empty() && extras.is_empty() {
@@ -483,7 +525,7 @@ pub(crate) fn cmd_outdated(ctx: &Ctx, from: Option<&str>, json_out: bool) -> Res
             })
             .collect()
     } else {
-        let known = ctx.load_all()?;
+        let known = ctx.load_all_read(&ReadOpts::fetch())?;
         let installed = db::Db::new(&ctx.root).installed()?;
         plan::outdated(&installed, &known)?
             .into_iter()
@@ -564,8 +606,21 @@ pub(crate) fn cmd_update(
             InstallMode::Build
         }
     });
-
-    let known = ctx.load_all()?;
+    let repo_url = repo.or_else(|| ctx.repo.clone());
+    // Dry-run update plans are reads (per-user recipes cache allowed);
+    // applying derives its targets from the system tree only and
+    // fails honestly when there is none, instead of reporting a
+    // fresh system "up to date" against an empty tree.
+    let known = if flags.dry_run {
+        ctx.load_all_read(&ReadOpts::plan(
+            flags.allow_unsigned,
+            repo_url.as_deref(),
+            flags.offline,
+        ))?
+    } else {
+        ctx.require_system_recipes("updating from recipes")?;
+        ctx.load_all()?
+    };
     let installed = installed_map(ctx)?;
     // The effective target profile is an explicit plan input (§8.1); an
     // invalid profile fails closed (§7).
@@ -589,7 +644,6 @@ pub(crate) fn cmd_update(
         crate::nawa_info!("everything is up to date");
         return Ok(());
     }
-    let repo_url = repo.or_else(|| ctx.repo.clone());
     let (sourcing, sourcing_notes) = plan_execution::open_sourcing(
         ctx,
         mode,
@@ -715,11 +769,18 @@ pub(crate) fn cmd_update(
 }
 
 pub(crate) fn cmd_autoremove(ctx: &Ctx, dry_run: bool, yes: bool, build_deps: bool) -> Result<()> {
-    let known = ctx.load_all()?;
+    // Dry-run is a read (per-user recipes cache allowed); applying
+    // decides what to delete from the system tree only.
+    let known = if dry_run {
+        ctx.load_all_read(&ReadOpts::fetch())?
+    } else {
+        ctx.load_all()?
+    };
     if known.is_empty() && !build_deps {
         bail!(
             "no recipes under {} — cannot tell which dependencies are build tools to keep \
-             (point --recipes at the tree, or pass --build-deps to ignore build tools)",
+             (run `nawa sync` privileged to install the tree, point --recipes at a \
+             recipe tree, or pass --build-deps to ignore build tools)",
             ctx.recipes.display()
         );
     }

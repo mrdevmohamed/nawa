@@ -19,7 +19,7 @@
 //! fail the build). The checks that need the downloaded source are §14C
 //! and are not repeated here.
 use crate::adapters::humanize;
-use crate::application::context::Ctx;
+use crate::application::context::{Ctx, ReadOpts};
 use crate::cli::RecipeCmd;
 use crate::recipe;
 
@@ -74,13 +74,19 @@ const KNOWN_PACKAGE_KEYS: &[&str] = &[
 ];
 
 pub(crate) fn cmd_recipe_check(ctx: &Ctx, name: Option<&str>, all: bool) -> Result<()> {
+    // read-only lint: a fresh system checks the cached bundle tree
+    let tree = ctx.recipes_for_read(&ReadOpts::fetch())?;
     let recs: Vec<recipe::Recipe> = if all {
-        let mut v: Vec<recipe::Recipe> = ctx.load_all()?.values().cloned().collect();
+        let mut v: Vec<recipe::Recipe> = ctx
+            .load_all_read(&ReadOpts::fetch())?
+            .values()
+            .cloned()
+            .collect();
         v.sort_by(|a, b| a.package.name.cmp(&b.package.name));
         v
     } else {
         vec![recipe::load_by_name(
-            &ctx.recipes,
+            &tree,
             name.expect("checked in main"),
         )?]
     };

@@ -44,7 +44,7 @@ pub(crate) fn sync(root: &Path, repo_ref: &RepoRef, dest: &Path, opts: &SyncOpts
         return Ok(());
     }
 
-    let tarball = fetch_recipe_tarball(root, &open, &rec)?;
+    let tarball = fetch_recipe_tarball(root, &open, &rec, fetch::RemoteCacheAccess::SystemOnly)?;
     let snapshot_dir = root.join(".nawa");
     let snapshot = fetch::snapshot_file(&tarball, Some(&rec.sha256), &snapshot_dir)?;
     let verified_tarball = snapshot.path();
@@ -88,9 +88,19 @@ pub(crate) fn sync(root: &Path, repo_ref: &RepoRef, dest: &Path, opts: &SyncOpts
     Ok(())
 }
 
+/// How many `recipe.toml` files a tree holds (0 for a missing, empty or
+/// unreadable tree — the fresh-system state before any `nawa sync`).
+pub(crate) fn count_recipes(tree: &Path) -> usize {
+    crate::adapters::fswalk::entries_sorted_ok(tree)
+        .into_iter()
+        .filter(|e| e.file_name() == "recipe.toml")
+        .count()
+}
+
 /// The recipe tree the index publishes, validated: it must exist,
 /// carry a valid rev and filename, and end in the recipes suffix.
-fn recipes_entry(open: &upgrade::OpenRepo) -> Result<repo::RecipesEntry> {
+/// Shared by `nawa sync` and the read-only recipes cache (`recipes.rs`).
+pub(crate) fn recipes_entry(open: &upgrade::OpenRepo) -> Result<repo::RecipesEntry> {
     let rec = match &open.index.recipes {
         Some(r) => r.clone(),
         None => bail!(
@@ -108,12 +118,19 @@ fn recipes_entry(open: &upgrade::OpenRepo) -> Result<repo::RecipesEntry> {
     Ok(rec)
 }
 
-/// Locate the recipe tarball (local file or downloaded remote) and
-/// check it against the sha256 in the authenticated index.
-fn fetch_recipe_tarball(
+/// Locate the recipe tarball (local file or downloaded remote). Remote
+/// downloads are checked against the sha256 in the authenticated index
+/// by `download_cached`; a local file is returned unchecked and the
+/// caller verifies it (`sync` via its snapshot, the read-only cache via
+/// `verify_sha256`) before extracting anything. `access` decides which
+/// metadata cache a distributed (per-package-url) download lands in:
+/// `SystemOnly` for privileged sync, `UserFallback` for read-only
+/// resolution on a fresh system.
+pub(crate) fn fetch_recipe_tarball(
     root: &Path,
     open: &upgrade::OpenRepo,
     rec: &repo::RecipesEntry,
+    access: fetch::RemoteCacheAccess,
 ) -> Result<PathBuf> {
     // the tarball: located (local repo) or downloaded (remote), then checked
     // against the sha256 in the authenticated index
@@ -131,11 +148,7 @@ fn fetch_recipe_tarball(
                 &rec.file,
                 rec.download_url.as_deref(),
             )?;
-            let cache = fetch::resolve_remote_cache_dir(
-                root,
-                &source_url,
-                fetch::RemoteCacheAccess::SystemOnly,
-            )?;
+            let cache = fetch::resolve_remote_cache_dir(root, &source_url, access)?;
             let path = cache.join(&rec.file);
             fetch::download_cached(&source_url, &path, Some(&rec.sha256))?;
             path
@@ -174,10 +187,7 @@ fn install_recipe_tree(
 ) -> Result<usize> {
     fetch::extract_source_archive(verified_tarball, staging)?;
     // an archive without a single recipe must never replace a working tree
-    let n = crate::adapters::fswalk::entries_sorted_ok(staging)
-        .into_iter()
-        .filter(|e| e.file_name() == "recipe.toml")
-        .count();
+    let n = count_recipes(staging);
     if n == 0 {
         bail!("the downloaded archive contains no recipe.toml — keeping the current tree");
     }

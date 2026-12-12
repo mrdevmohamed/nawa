@@ -2,7 +2,7 @@
 
 use crate::adapters::db;
 use crate::adapters::humanize::format_size;
-use crate::application::context::Ctx;
+use crate::application::context::{Ctx, ReadOpts};
 use crate::application::features::package::query;
 use crate::application::features::package::revdep;
 use crate::deps;
@@ -51,7 +51,11 @@ fn recipe_json(
 }
 
 pub(crate) fn cmd_search(ctx: &Ctx, term: &str, glob: bool, json_out: bool) -> Result<()> {
-    let all = ctx.load_all()?;
+    // read-only: on a fresh system (no synced tree yet) this fetches
+    // the signed recipes bundle into the cache instead of searching
+    // an empty tree
+    let tree = ctx.recipes_for_read(&ReadOpts::fetch())?;
+    let all = ctx.load_all_read(&ReadOpts::fetch())?;
     let db = db::Db::new(&ctx.root);
     let entries = db.installed()?;
     let installed: HashMap<&str, &db::Entry> =
@@ -66,7 +70,7 @@ pub(crate) fn cmd_search(ctx: &Ctx, term: &str, glob: bool, json_out: bool) -> R
             Value::Array(
                 hits.iter()
                     .map(|(name, rec)| {
-                        recipe_json(&ctx.recipes, name, rec, installed.get(*name).copied())
+                        recipe_json(&tree, name, rec, installed.get(*name).copied())
                     })
                     .collect(),
             ),
@@ -102,19 +106,20 @@ pub(crate) fn cmd_search(ctx: &Ctx, term: &str, glob: bool, json_out: bool) -> R
         );
     }
     if hits.is_empty() {
-        crate::nawa_note_stderr!("no recipes match {term:?} in {}", ctx.recipes.display());
+        crate::nawa_note_stderr!("no recipes match {term:?} in {}", tree.display());
         std::process::exit(1);
     }
     Ok(())
 }
 
 pub(crate) fn cmd_info(ctx: &Ctx, name: &str, json_out: bool) -> Result<()> {
-    let (rec, recipe_path) = recipe::locate(&ctx.recipes, name)?;
+    let tree = ctx.recipes_for_read(&ReadOpts::fetch())?;
+    let (rec, recipe_path) = recipe::locate(&tree, name)?;
     let db = db::Db::new(&ctx.root);
     let entry = db.entry(name)?;
 
     if json_out {
-        let mut package = recipe_json(&ctx.recipes, name, &rec, entry.as_ref());
+        let mut package = recipe_json(&tree, name, &rec, entry.as_ref());
         let obj = package.as_object_mut().expect("recipe_json is an object");
         obj.insert(
             "recipe_path".to_string(),
@@ -281,15 +286,16 @@ pub(crate) fn cmd_why(ctx: &Ctx, name: &str, tree: bool) -> Result<()> {
     }
 
     if tree {
-        let all = ctx.load_all()?;
+        let recipes_tree = ctx.recipes_for_read(&ReadOpts::fetch())?;
+        let all = ctx.load_all_read(&ReadOpts::fetch())?;
         let rdeps = query::recipe_dependents(name, &all);
         if rdeps.is_empty() {
-            println!("  no recipe in {} depends on it", ctx.recipes.display());
+            println!("  no recipe in {} depends on it", recipes_tree.display());
         } else {
             println!(
                 "  required by {} recipe(s) in {}:",
                 rdeps.len(),
-                ctx.recipes.display()
+                recipes_tree.display()
             );
             for (n, kinds) in &rdeps {
                 println!("    {} ({})", pal.name(n), pal.dim(&kinds.join(", ")));
@@ -314,7 +320,7 @@ pub(crate) fn cmd_deps(ctx: &Ctx, name: &str) -> Result<()> {
         .into_iter()
         .map(|e| (e.name, format!("{}-{}", e.version, e.rel)))
         .collect();
-    let known = ctx.load_all()?;
+    let known = ctx.load_all_read(&ReadOpts::fetch())?;
     let Some(target) = known.get(name) else {
         if installed.contains_key(name) {
             return Ok(());
@@ -356,9 +362,10 @@ pub(crate) fn cmd_deps(ctx: &Ctx, name: &str) -> Result<()> {
 }
 
 pub(crate) fn cmd_deps_all(ctx: &Ctx, include_installed: bool) -> Result<()> {
-    let all = ctx.load_all()?;
+    let tree = ctx.recipes_for_read(&ReadOpts::fetch())?;
+    let all = ctx.load_all_read(&ReadOpts::fetch())?;
     if all.is_empty() {
-        bail!("no recipes found under {}", ctx.recipes.display());
+        bail!("no recipes found under {}", tree.display());
     }
     let db = db::Db::new(&ctx.root);
     // default: skip what the db already records (a resumed stage2 rebuilds
@@ -525,8 +532,10 @@ pub(crate) fn cmd_revdep(
     let sug = if no_suggest || missing.is_empty() {
         revdep::Suggestions::new()
     } else {
+        // suggestions are best-effort: use an already-cached tree,
+        // never fetch one just to name a provider
         let recipes: Vec<String> = ctx
-            .load_all()
+            .load_all_read(&ReadOpts::cached_only())
             .map(|m| m.into_keys().collect())
             .unwrap_or_default();
         let installed: std::collections::HashSet<String> =
@@ -700,7 +709,11 @@ pub(crate) fn revdep_note(ctx: &Ctx, changed: &[String]) -> Option<String> {
 /// Every known package name: the recipes tree plus the local db. One bare
 /// name per line — the completion scripts call this dynamically.
 pub(crate) fn cmd_complete_pkgs(ctx: &Ctx) -> Result<()> {
-    let mut names: BTreeSet<String> = ctx.load_all()?.into_keys().collect();
+    // completion must stay instant and local: cached tree only
+    let mut names: BTreeSet<String> = ctx
+        .load_all_read(&ReadOpts::cached_only())?
+        .into_keys()
+        .collect();
     for e in db::Db::new(&ctx.root).installed()? {
         names.insert(e.name);
     }

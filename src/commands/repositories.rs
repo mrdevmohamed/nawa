@@ -313,10 +313,17 @@ pub(crate) fn cmd_clean(ctx: &crate::Ctx, category: CleanCategory, dry_run: bool
     if category == CleanCategory::Metadata || category == CleanCategory::All {
         let dir = ctx.root.join("var/cache/nawa/remote");
         removed += clean_dir(&dir, dry_run);
-        // The per-user fallback cache is this user's metadata too; root
-        // never reads it, so root does not clean it either.
+        // Cached recipe trees extracted for read-only commands are
+        // metadata too (the configured tree is never touched here).
+        let recipes = ctx.root.join("var/cache/nawa/recipes");
+        removed += clean_dir(&recipes, dry_run);
+        // The per-user fallback caches are this user's metadata too;
+        // root never reads them, so root does not clean them either.
         if !crate::adapters::sys::is_root() {
             if let Some(user) = crate::fetch::user_remote_cache_root() {
+                removed += clean_dir(&user, dry_run);
+            }
+            if let Some(user) = crate::fetch::user_recipes_cache_root() {
                 removed += clean_dir(&user, dry_run);
             }
         }

@@ -25,6 +25,8 @@ install_mode = "auto"
 
 # Recipes used for building and for dependency resolution (env: NAWA_RECIPES).
 # `nawa sync` installs and updates the recipe tree here (signed, from the repository).
+# Until then, read-only commands (search, info, dry-run plans) fetch the same
+# signed bundle into the per-user cache; builds and applies use this tree only.
 recipes = "/usr/share/nawa/recipes"
 #builddir = "/var/tmp/nawa-build"
 #profiles = "/etc/nawa/profiles"
