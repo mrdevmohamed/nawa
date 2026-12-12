@@ -2,6 +2,12 @@
 
 ## Unreleased — machine API (`--json`) for the Faseela store
 
+- Group catalogs (`groups.toml`) may declare optional bilingual
+  `name_en`/`description_en`/`name_ar`/`description_ar` per group;
+  `group list --available --json` emits them when present and omits
+  them when absent (schema stays 1, consumers fall back to
+  `name`/`description`). Unknown catalog fields are now rejected.
+
 - Read-only commands no longer need a writable system cache: when
   `<root>/var/cache/nawa/remote/` is root-owned or absent (a fresh
   system), `group list --available`, `outdated --from repo`,
