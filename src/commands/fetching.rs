@@ -38,6 +38,9 @@ pub(crate) fn cmd_fetch(
 ) -> Result<()> {
     let offline = offline_flag || super::offline_from_env()?;
     crate::fetch::set_offline(offline);
+    // Fetching pre-seeds builds from recipe scripts: system tree only,
+    // never the per-user recipes cache.
+    ctx.require_system_recipes("fetching recipe sources")?;
 
     // --offline contradicts recipes that need the network mid-build, the
     // same way build refuses them (§12)

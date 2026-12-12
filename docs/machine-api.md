@@ -188,8 +188,36 @@ freshness/rollback marker, group-catalog digest, archive digests);
 only the storage location changes. Mutations keep using the system
 cache, and a root process never reads the user-writable cache, so a
 privileged apply cannot consume metadata planted by a less-privileged
-user. Mutations write the system root, so
-a GUI runs them through `pkexec`. The shipped policy file
+user.
+
+The same applies to the recipe tree. The configured tree
+(`/usr/share/nawa/recipes`) is installed only by privileged
+`nawa sync` and ships in no package, so on a fresh system it is
+absent. Read-only commands that need recipes — `search`, `info`,
+`outdated` (recipes source), `why --tree`, `deps`, `recipe check`
+and dry-run `install`/`update`/`group install`/`autoremove` plans —
+then fetch the signed `[recipes]` bundle from the configured
+repository (index signature and bundle sha256 verified exactly as
+`sync` verifies them) and extract it into a cache keyed by bundle
+revision: `<root>/var/cache/nawa/recipes/<key>/<rev>-<sha16>` when
+the system cache is writable, else the per-user cache
+(`$XDG_CACHE_HOME/nawa/recipes/<key>/…`), announced on stderr. A new
+bundle revision replaces the cached tree; `nawa clean metadata`
+sweeps both caches. Offline, an already-cached tree is served;
+offline with no cache fails with an error naming offline mode and
+`nawa sync`, never a bare "recipe not found" for a package the
+repository has. Shell completion and `revdep` suggestions use only
+an already-cached tree and never fetch. Privileged applies and
+source builds (`install`/`update`/`group install` without
+`--dry-run`, `build`, `fetch`, `autoremove` without `--dry-run`)
+never read the per-user recipes cache and do not auto-sync: binary
+repository installs work with no tree at all, and anything that
+needs recipes fails honestly, naming `nawa sync`, until the system
+tree is installed. A root process never reads the per-user recipes
+cache either. `nawa sync` itself is unchanged.
+
+Mutations write the system root, so a GUI runs them through
+`pkexec`. The shipped policy file
 `dist/polkit/org.faseela.nawa.policy` (install to
 `/usr/share/polkit-1/actions/org.faseela.nawa.policy`) defines one
 action per verb — `org.faseela.nawa.install`, `.remove`, `.upgrade`,

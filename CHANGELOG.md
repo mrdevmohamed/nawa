@@ -2,6 +2,26 @@
 
 ## Unreleased — machine API (`--json`) for the Faseela store
 
+- `search`, `info` and friends now work on a fresh system with no
+  synced recipe tree: the configured tree
+  (`/usr/share/nawa/recipes`) is populated only by privileged
+  `nawa sync` and ships in no package, so read-only commands that
+  need recipes (`search`, `info`, `outdated`, `why --tree`, `deps`,
+  `recipe check`, dry-run install/update/group/autoremove plans)
+  fetch the signed `[recipes]` bundle from the configured repository
+  — index signature and bundle sha256 verified exactly as `sync`
+  verifies them — into a revision-keyed cache
+  (`<root>/var/cache/nawa/recipes/`, or the per-user
+  `$XDG_CACHE_HOME/nawa/recipes/` when the system cache is not
+  writable), instead of failing with "recipe not found" for packages
+  the repository has. Offline serves an already-cached tree; offline
+  with no cache errors honestly, naming `nawa sync`. Privileged
+  applies and source builds never use the per-user cache and do not
+  auto-sync (binary installs still need no tree; recipe-backed work
+  fails naming `nawa sync`), root never reads the per-user cache,
+  and `nawa sync` is unchanged. `nawa clean metadata` sweeps the
+  recipes caches too.
+
 - Group catalogs (`groups.toml`) may declare optional bilingual
   `name_en`/`description_en`/`name_ar`/`description_ar` per group;
   `group list --available --json` emits them when present and omits

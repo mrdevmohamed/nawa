@@ -284,11 +284,44 @@ pub(crate) fn user_remote_cache_root() -> Option<PathBuf> {
     .map(|base| base.join("nawa/remote"))
 }
 
+/// System cache directory for one repository's extracted recipe tree:
+/// `<root>/var/cache/nawa/recipes/<key>` (same per-repository key as the
+/// remote metadata cache). Read-only commands extract the signed recipes
+/// bundle here when it is writable; the configured recipe tree itself is
+/// only ever written by privileged `nawa sync`.
+pub(crate) fn system_recipes_cache_dir(root: &Path, repo_id: &str) -> PathBuf {
+    root.join("var/cache/nawa/recipes")
+        .join(remote_cache_key(repo_id))
+}
+
+/// Per-user recipes cache directory for one repository:
+/// `$XDG_CACHE_HOME/nawa/recipes/<key>`, else
+/// `$HOME/.cache/nawa/recipes/<key>`. `None` under the same conditions as
+/// [`user_remote_cache_dir`].
+pub(crate) fn user_recipes_cache_dir(repo_id: &str) -> Option<PathBuf> {
+    user_cache_base(
+        std::env::var_os("XDG_CACHE_HOME").as_deref(),
+        std::env::var_os("HOME").as_deref(),
+    )
+    .map(|base| base.join("nawa/recipes").join(remote_cache_key(repo_id)))
+}
+
+/// The per-user `recipes/` cache root (`$XDG_CACHE_HOME/nawa/recipes`),
+/// for `nawa clean metadata`. `None` under the same conditions as
+/// [`user_recipes_cache_dir`].
+pub(crate) fn user_recipes_cache_root() -> Option<PathBuf> {
+    user_cache_base(
+        std::env::var_os("XDG_CACHE_HOME").as_deref(),
+        std::env::var_os("HOME").as_deref(),
+    )
+    .map(|base| base.join("nawa/recipes"))
+}
+
 /// Create `dir` and prove this process can write inside it. Existence is not
 /// enough: a root-owned cache directory left by a privileged run "creates"
 /// fine for everyone and only fails later, mid-refresh, so writability is
 /// probed with a uniquely named throwaway file.
-fn ensure_writable_dir(dir: &Path) -> std::io::Result<()> {
+pub(crate) fn ensure_writable_dir(dir: &Path) -> std::io::Result<()> {
     crate::adapters::pathutil::create_managed_dirs(dir)?;
     let probe = dir.join(format!(
         ".nawa-write-probe-{}-{}",

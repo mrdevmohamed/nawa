@@ -30,6 +30,24 @@ pub(crate) fn offline() -> bool {
     OFFLINE.load(Ordering::SeqCst)
 }
 
+/// `NAWA_OFFLINE` → offline switch: `1|on|yes|true` enable, `0|off|no|false`
+/// (and unset) keep it off, anything else is a hard error (§15). Shared by
+/// the build/fetch commands and read-only recipe resolution, so the
+/// environment means the same thing everywhere.
+pub(crate) fn offline_from_env() -> Result<bool> {
+    let Some(v) = std::env::var_os("NAWA_OFFLINE") else {
+        return Ok(false);
+    };
+    match v.to_string_lossy().trim().to_lowercase().as_str() {
+        "" | "0" | "off" | "no" | "false" => Ok(false),
+        "1" | "on" | "yes" | "true" => Ok(true),
+        other => bail!(
+            "unsupported NAWA_OFFLINE value {other:?} \
+             (expected 1|on|yes|true|0|off|no|false)"
+        ),
+    }
+}
+
 /// The gate itself. `download` / `download_opt` pass `offline()`; the unit
 /// tests pass the flag explicitly so they never race the process-wide
 /// switch other tests share.

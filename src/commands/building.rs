@@ -33,6 +33,9 @@ pub(crate) fn cmd_build(
     install_after: bool,
     install_force: bool,
 ) -> Result<()> {
+    // Source builds execute recipe scripts: system tree only, never
+    // the per-user recipes cache, and an honest error when absent.
+    ctx.require_system_recipes("building from source")?;
     let rec = recipe::load_by_name(&ctx.recipes, name)?;
     let opts = prepare_build(
         ctx,
@@ -223,20 +226,10 @@ pub(crate) fn prepare_build(
     })
 }
 
-/// `NAWA_OFFLINE` → offline switch: `1|on|yes|true` enable, `0|off|no|false`
-/// (and unset) keep it off, anything else is a hard error (`§15`).
+/// `NAWA_OFFLINE` → offline switch (`§15`); the parser lives in
+/// `fetch::offline_from_env` so read-only recipe resolution shares it.
 pub(crate) fn offline_from_env() -> Result<bool> {
-    let Some(v) = std::env::var_os("NAWA_OFFLINE") else {
-        return Ok(false);
-    };
-    match v.to_string_lossy().trim().to_lowercase().as_str() {
-        "" | "0" | "off" | "no" | "false" => Ok(false),
-        "1" | "on" | "yes" | "true" => Ok(true),
-        other => bail!(
-            "unsupported NAWA_OFFLINE value {other:?} \
-             (expected 1|on|yes|true|0|off|no|false)"
-        ),
-    }
+    crate::fetch::offline_from_env()
 }
 
 /// Build one planned package from its recipe and return the archive.
