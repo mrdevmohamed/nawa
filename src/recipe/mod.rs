@@ -323,6 +323,25 @@ mod tests {
         rec.validate_schema_placeholders().unwrap();
     }
 
+    #[test]
+    fn expand_escaped_placeholder_is_literal() {
+        let rec: Recipe = toml::from_str(SAMPLE).unwrap();
+        let ctx = ExpandCtx {
+            jobs: 8,
+            pkgdir: PathBuf::from("/tmp/pkg"),
+            srcdir: PathBuf::from("/tmp/src"),
+            arch: "x86_64".into(),
+            srcroot: None,
+            assetsdir: None,
+        };
+        // `%%{name}` escapes to a literal `%{name}` (not `%{{name}`), and
+        // the following real placeholder still expands.
+        assert_eq!(rec.expand("%%{name} %{name}", &ctx), "%{name} gzip");
+        assert_eq!(rec.expand("%%{nope}", &ctx), "%{nope}");
+        // Bare `%%` is left alone so shell `${var%%pat}` is not broken.
+        assert_eq!(rec.expand("echo ${x%%pat}", &ctx), "echo ${x%%pat}");
+    }
+
     // ---- new-schema [[package.sources]] (fetch-phase.md §4.2) ---------------
 
     /// A valid new-schema recipe: marker + two archives differing in shape.
