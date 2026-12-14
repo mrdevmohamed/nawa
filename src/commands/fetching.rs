@@ -26,19 +26,43 @@ use crate::recipe;
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
 
-#[allow(clippy::too_many_arguments)]
+/// Options for one `nawa fetch` run: the isolation override and the
+/// fetch flags live in one struct so call sites name each flag instead
+/// of passing a positional run of booleans that is easy to transpose.
+#[derive(Clone, Copy)]
+pub(crate) struct FetchOptions<'a> {
+    /// `--isolation` override; `None` keeps the recipe/config default.
+    pub isolation: Option<&'a str>,
+    /// `--sources-only`: stop after the sources, skip the ecosystem
+    /// backends (no toolchain needed).
+    pub sources_only: bool,
+    /// Offline mode. As built by the dispatcher this is the raw
+    /// `--offline` flag; [`cmd_fetch`] ORs in `NAWA_OFFLINE` and hands
+    /// [`fetch_one`] a resolved copy, so `fetch_one` only ever sees the
+    /// effective value.
+    pub offline: bool,
+    /// `--allow-degraded`: permit a degraded build environment for the
+    /// ecosystem fetch runners.
+    pub allow_degraded: bool,
+    /// `--allow-unsigned`: accept unsigned artifacts where a signature
+    /// would otherwise be required.
+    pub allow_unsigned: bool,
+}
+
 pub(crate) fn cmd_fetch(
     ctx: &Ctx,
     names: &[String],
     all: bool,
-    isolation: Option<&str>,
-    sources_only: bool,
-    offline_flag: bool,
-    allow_degraded: bool,
-    allow_unsigned: bool,
+    options: &FetchOptions<'_>,
 ) -> Result<()> {
-    let offline = offline_flag || super::offline_from_env()?;
-    crate::fetch::set_offline(offline);
+    // Resolve offline once, here: the flag OR the environment. Every
+    // use below (and in fetch_one) reads the resolved copy.
+    let resolved = FetchOptions {
+        offline: options.offline || super::offline_from_env()?,
+        ..*options
+    };
+    let options = &resolved;
+    crate::fetch::set_offline(options.offline);
     // Fetching pre-seeds builds from recipe scripts: system tree only,
     // never the per-user recipes cache.
     ctx.require_system_recipes("fetching recipe sources")?;
@@ -97,26 +121,20 @@ pub(crate) fn cmd_fetch(
         .with_context(|| format!("resolve build directory {}", builddir.display()))?;
 
     let srccache = crate::adapters::config::srccache_dir(&builddir, Some(&cwd));
-    info_mode(&recs, sources_only, offline);
+    info_mode(&recs, options);
 
     for rec in &recs {
-        fetch_one(
-            ctx,
-            &builddir,
-            rec,
-            &srccache,
-            isolation,
-            sources_only,
-            offline,
-            allow_degraded,
-            allow_unsigned,
-        )
-        .with_context(|| format!("fetching sources for {}", rec.id()))?;
+        fetch_one(ctx, &builddir, rec, &srccache, options)
+            .with_context(|| format!("fetching sources for {}", rec.id()))?;
     }
     crate::nawa_info!(
         "fetch: {} recipe(s) done{}",
         recs.len(),
-        if sources_only { " (sources only)" } else { "" }
+        if options.sources_only {
+            " (sources only)"
+        } else {
+            ""
+        }
     );
     Ok(())
 }
@@ -128,13 +146,13 @@ fn fetchable_legacy(rec: &recipe::Recipe) -> bool {
     !s.is_empty() && !s.starts_with("local:") && !rec.is_fetch_schema()
 }
 
-fn info_mode(recs: &[recipe::Recipe], sources_only: bool, offline: bool) {
-    let what = if sources_only {
+fn info_mode(recs: &[recipe::Recipe], options: &FetchOptions<'_>) {
+    let what = if options.sources_only {
         "sources"
     } else {
         "sources + ecosystems"
     };
-    let mode = if offline {
+    let mode = if options.offline {
         " (offline: verify only)"
     } else {
         ""
@@ -150,19 +168,17 @@ fn info_mode(recs: &[recipe::Recipe], sources_only: bool, offline: bool) {
     );
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Fetch one recipe. `options.offline` is already resolved (flag OR
+/// `NAWA_OFFLINE`) by [`cmd_fetch`]; it is not re-read from the
+/// environment here.
 fn fetch_one(
     ctx: &Ctx,
     builddir: &Path,
     rec: &recipe::Recipe,
     srccache: &std::path::Path,
-    isolation: Option<&str>,
-    sources_only: bool,
-    offline: bool,
-    allow_degraded: bool,
-    allow_unsigned: bool,
+    options: &FetchOptions<'_>,
 ) -> Result<()> {
-    if offline && rec.sandbox.network {
+    if options.offline && rec.sandbox.network {
         bail!(
             "recipe {} sets [sandbox] network = true, which contradicts --offline \
              (NAWA_OFFLINE); drop one of the two",
@@ -196,7 +212,7 @@ fn fetch_one(
     }
 
     // ---- ecosystems (§7/§8) ----------------------------------------------
-    if sources_only || !rec.fetch.any() {
+    if options.sources_only || !rec.fetch.any() {
         return Ok(());
     }
     // A fetch table without a staged source has nothing to plan around:
@@ -212,13 +228,13 @@ fn fetch_one(
         ctx,
         rec,
         build::CheckMode::Off,
-        isolation,
+        options.isolation,
         false,
-        allow_degraded,
+        options.allow_degraded,
         None,
         false, // use_cache: fetch runs are never cached
-        offline,
-        allow_unsigned,
+        options.offline,
+        options.allow_unsigned,
     )?;
     let sandboxed = opts.isolation >= buildenv::Isolation::Sandbox;
     let sandbox_base = if sandboxed {
@@ -319,28 +335,14 @@ fn fetch_legacy_source(rec: &recipe::Recipe, ctx: &Ctx, cache_dir: &std::path::P
 }
 
 /// `nawa fetch` with its argument check: names or `--all`, never neither.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn cmd_fetch_checked(
     ctx: &Ctx,
     names: &[String],
     all: bool,
-    isolation: Option<&str>,
-    sources_only: bool,
-    offline: bool,
-    allow_degraded: bool,
-    allow_unsigned: bool,
+    options: &FetchOptions<'_>,
 ) -> Result<()> {
     if !all && names.is_empty() {
         bail!("`nawa fetch` needs recipe names or --all");
     }
-    cmd_fetch(
-        ctx,
-        names,
-        all,
-        isolation,
-        sources_only,
-        offline,
-        allow_degraded,
-        allow_unsigned,
-    )
+    cmd_fetch(ctx, names, all, options)
 }
