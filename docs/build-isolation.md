@@ -109,13 +109,13 @@ One setting, ordered from cheap to strict. Each level includes the previous ones
 
 | Level | Adds | Fixes |
 |-------|------|-------|
-| `none` | today's behaviour | — |
+| `none` | inherit nawa's environment (signing-key variables always stripped), normalised archives | — |
 | `env` | cleared environment, fixed locale/TZ/umask, `SOURCE_DATE_EPOCH`, normalised archives | P5, P6 |
 | `sandbox` | user+mount+pid+net+ipc+uts namespaces over the **existing** root: no network, read-only root, private `/tmp`, `/dev`, `/proc`, PID-namespace cleanup | P3, P4, P5 |
 | `closure` | root = **assembled build root** (base set + declared deps only), not the live system | P1, P2, P7 |
 
 Selected by `[build] isolation` in the profile, overridable with `nawa build --isolation <level>`.
-Default stays `none` until Phase 4 has rebuilt the whole tree cleanly, then flips to `closure`.
+The default is `env` (build sections receive only the §6 whitelist, enforced with `env_clear()`; the signing-key variables `NAWA_SIGN_KEY`/`NAWA_KEYS_DIR`/`NAWA_SIGN_KEY_B64` are stripped at every level, including `none`, and archives are normalised at every level). `none` is an explicit opt-in. Flipping the default to `closure` still needs the full-tree rebuild first.
 
 ## 4. The sandbox
 

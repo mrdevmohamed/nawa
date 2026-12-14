@@ -173,25 +173,18 @@ pub(super) fn package_archives(
 ) -> Result<PathBuf> {
     let name = &rec.package.name;
     let arch = rec.arch();
-    let mut cache_id: Option<String> = None;
     let mut pkginfo = pkginfo_header(rec, &arch, size)?;
-    if opts.isolation >= Isolation::Env {
-        // deterministic inputs instead of a wall clock (§6): install time
-        // lives in the database (install_date), not in the archive
-        pkginfo.push_str(&format!("source_date_epoch = {sde}\n"));
-        let closure_shas: Vec<PathBuf> = assembled.map(|a| a.archives.clone()).unwrap_or_default();
-        let bid = build_id_for(rec, opts, &closure_shas, assets_digest, toolchain_identity);
-        pkginfo.push_str(&format!("build_id = {bid}\n"));
-        cache_id = Some(cache_id_for(&bid, opts.isolation, host_toolchain_identity));
-        if opts.allow_network && rec.sandbox.network {
-            pkginfo.push_str("impure = network\n");
-        }
-    } else {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        pkginfo.push_str(&format!("build_date = {now}\n"));
+    // Archive normalisation is unconditional — even an explicit
+    // `--isolation none` build records deterministic inputs instead of
+    // a wall clock (§6): install time lives in the database
+    // (install_date), not in the archive.
+    pkginfo.push_str(&format!("source_date_epoch = {sde}\n"));
+    let closure_shas: Vec<PathBuf> = assembled.map(|a| a.archives.clone()).unwrap_or_default();
+    let bid = build_id_for(rec, opts, &closure_shas, assets_digest, toolchain_identity);
+    pkginfo.push_str(&format!("build_id = {bid}\n"));
+    let cache_id = cache_id_for(&bid, opts.isolation, host_toolchain_identity);
+    if opts.allow_network && rec.sandbox.network {
+        pkginfo.push_str("impure = network\n");
     }
 
     let out_path = outdir.join(format!("{}.nawa.tar.zst", rec.id()));
@@ -207,26 +200,20 @@ pub(super) fn package_archives(
         opts.isolation.as_str(),
         sde
     );
-    if opts.isolation >= Isolation::Env {
-        archive::create_normalized(
-            pkg,
-            &pkginfo,
-            Some(&hooks),
-            &out_path,
-            &archive::Normalize {
-                source_date_epoch: sde,
-            },
-        )?;
-        // the cache-hit sidecar (--use-cache): the versioned cache id this
-        // archive was produced from, next to the archive itself. The
-        // `.PKGINFO build_id` keeps its legacy value.
-        if let Some(id) = &cache_id {
-            let sidecar = buildid_sidecar(&out_path);
-            let _ = std::fs::write(&sidecar, format!("{id}\n"));
-        }
-    } else {
-        archive::create_with_hooks(pkg, &pkginfo, Some(&hooks), &out_path)?;
-    }
+    archive::create_normalized(
+        pkg,
+        &pkginfo,
+        Some(&hooks),
+        &out_path,
+        &archive::Normalize {
+            source_date_epoch: sde,
+        },
+    )?;
+    // the cache-hit sidecar (--use-cache): the versioned cache id this
+    // archive was produced from, next to the archive itself. The
+    // `.PKGINFO build_id` keeps its legacy value.
+    let sidecar = buildid_sidecar(&out_path);
+    let _ = std::fs::write(&sidecar, format!("{cache_id}\n"));
 
     // ---- sub-packages (-doc, -lang) --------------------------------------
     // Same version/rel, build inputs and normalisation as the main archive;
@@ -240,19 +227,15 @@ pub(super) fn package_archives(
             &rec.package.version,
             rec.package.rel,
         ));
-        if opts.isolation >= Isolation::Env {
-            archive::create_normalized(
-                &sp.dir,
-                &sub_info,
-                None,
-                &sub_path,
-                &archive::Normalize {
-                    source_date_epoch: sde,
-                },
-            )?;
-        } else {
-            archive::create_with_hooks(&sp.dir, &sub_info, None, &sub_path)?;
-        }
+        archive::create_normalized(
+            &sp.dir,
+            &sub_info,
+            None,
+            &sub_path,
+            &archive::Normalize {
+                source_date_epoch: sde,
+            },
+        )?;
         crate::nawa_success!(
             "built {sub_name}-{}-{} ({} files) -> {}",
             rec.package.version,

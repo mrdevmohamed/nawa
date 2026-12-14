@@ -52,19 +52,11 @@ pub(crate) fn create(pkgdir: &Path, pkginfo: &str, out: &Path) -> Result<()> {
     create_with_normalisation(pkgdir, pkginfo, None, out, None)
 }
 
-/// Like `create`, additionally storing `.HOOKS` when any hook is non-empty.
-pub(crate) fn create_with_hooks(
-    pkgdir: &Path,
-    pkginfo: &str,
-    hooks: Option<&Hooks>,
-    out: &Path,
-) -> Result<()> {
-    create_with_normalisation(pkgdir, pkginfo, hooks, out, None)
-}
-
-/// `create_with_hooks` + entry normalisation (uid/gid 0, empty uname/gname,
-/// `mtime = min(mtime, source_date_epoch)`), used from the `env` isolation
-/// level up so the same recipe + inputs always hash to the same archive.
+/// Create an archive (storing `.HOOKS` when any hook is non-empty) with
+/// entry normalisation (uid/gid 0, empty uname/gname,
+/// `mtime = min(mtime, source_date_epoch)`), used at every isolation
+/// level — including `none` — so the same recipe + inputs always hash
+/// to the same archive.
 pub(crate) fn create_normalized(
     pkgdir: &Path,
     pkginfo: &str,
@@ -583,7 +575,16 @@ mod tests {
             post_remove: String::new(),
         };
         let a = base.join("t.nawa.tar.zst");
-        create_with_hooks(&st, "pkgname = t", Some(&hooks), &a).unwrap();
+        create_normalized(
+            &st,
+            "pkgname = t",
+            Some(&hooks),
+            &a,
+            &Normalize {
+                source_date_epoch: 1,
+            },
+        )
+        .unwrap();
         let got = read_hooks(&a).unwrap();
         assert_eq!(got.post_install, "echo \"hi\"\nexit 0");
         assert_eq!(got.pre_remove, "true");

@@ -10,9 +10,10 @@
 //!
 //! | level      | adds                                                        |
 //! |------------|-------------------------------------------------------------|
-//! | `none`     | today's behaviour (inherit nawa's environment)                |
+//! | `none`     | inherit nawa's environment (signing-key variables are        |
+//! |            | always stripped), normalised archives                        |
 //! | `env`      | environment whitelist, umask 022, SOURCE_DATE_EPOCH,         |
-//! |            | normalised archives                                          |
+//! |            | normalised archives (the default level)                      |
 //! | `sandbox`  | namespaces over the live root (no network, ro root, …)      |
 //! | `closure`  | the root is an assembled build root, not the live system     |
 
@@ -22,7 +23,9 @@ use std::path::{Path, PathBuf};
 /// Isolation level for a build (see the module docs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Isolation {
-    /// Today's behaviour: inherit nawa's environment, no sandbox.
+    /// Inherit nawa's environment (minus the signing-key variables,
+    /// which never reach a build section at any level), no sandbox.
+    /// Explicit opt-in only: the default level is `Env`.
     None,
     /// Whitelisted environment, umask, SOURCE_DATE_EPOCH, normalised archive.
     Env,
@@ -67,6 +70,22 @@ impl Isolation {
 /// The `PATH` every whitelisted (`env` and above) build section sees, and
 /// the lookup path for the host-toolchain identity probe.
 pub(crate) const BUILD_PATH: &str = "/usr/bin:/usr/sbin";
+
+/// Environment variables that locate (or, in CI, literally carry) the
+/// repository signing key. A build section is recipe code running with
+/// nawa's privileges — often root — so these are stripped from its
+/// environment at *every* isolation level, including `none`, and are
+/// filtered out of the whitelist even if a profile/fetch table named
+/// them. `NAWA_SIGN_KEY_B64` is the Faseela CI secret that holds the
+/// base64-encoded key itself.
+pub(crate) const SECRET_ENV_VARS: [&str; 3] =
+    ["NAWA_SIGN_KEY", "NAWA_KEYS_DIR", "NAWA_SIGN_KEY_B64"];
+
+/// Is `key` one of the signing-key variables that must never reach a
+/// build section?
+pub(crate) fn is_secret_env_var(key: &str) -> bool {
+    SECRET_ENV_VARS.contains(&key)
+}
 
 /// Where `HOME` points inside a sandboxed build (bound to an empty dir);
 /// the §4.2 default when the build base is the pinned `/build`.
@@ -121,8 +140,14 @@ pub(crate) fn whitelist(spec: &EnvSpec) -> Vec<(String, String)> {
             spec.source_date_epoch.to_string(),
         ),
     ];
-    // profile flags are part of the whitelist, not inherited extras
-    v.extend(spec.profile_env.iter().cloned());
+    // profile flags are part of the whitelist, not inherited extras;
+    // signing-key variables are never whitelisted, whoever named them
+    v.extend(
+        spec.profile_env
+            .iter()
+            .filter(|(k, _)| !is_secret_env_var(k))
+            .cloned(),
+    );
     v.push(("NAWA_JOBS".into(), spec.jobs.to_string()));
     v.push(("NAWA_SRCDIR".into(), spec.srcdir.display().to_string()));
     v.push(("NAWA_PKGDIR".into(), spec.pkgdir.display().to_string()));
@@ -136,7 +161,12 @@ pub(crate) fn whitelist(spec: &EnvSpec) -> Vec<(String, String)> {
     }
     // [fetch.*] whitelist additions (§7): joined only when the backend is
     // declared; the paths they carry are already in the frame the build sees
-    v.extend(spec.fetch_env.iter().cloned());
+    v.extend(
+        spec.fetch_env
+            .iter()
+            .filter(|(k, _)| !is_secret_env_var(k))
+            .cloned(),
+    );
     v.sort_by(|a, b| a.0.cmp(&b.0));
     v
 }
@@ -246,6 +276,11 @@ mod tests {
         assert!(Isolation::parse("bogus").is_err());
         assert!(Isolation::None < Isolation::Env);
         assert!(Isolation::Env < Isolation::Sandbox);
+        assert_eq!(
+            BuildOpts::default().isolation,
+            Isolation::Env,
+            "the default isolation level is env, never none"
+        );
         assert!(Isolation::Sandbox < Isolation::Closure);
     }
 
@@ -419,6 +454,38 @@ mod tests {
         assert_eq!(env.len(), 15, "two extra keys, rest identical to legacy");
     }
 
+    /// Signing-key variables never join the whitelist, even when a
+    /// profile or fetch table (mistakenly or maliciously) names them.
+    #[test]
+    fn whitelist_never_carries_signing_key_vars() {
+        let profile = vec![
+            ("CFLAGS".to_string(), "-O2".to_string()),
+            ("NAWA_SIGN_KEY".to_string(), "/keys/nawa.sec".to_string()),
+        ];
+        let spec = EnvSpec {
+            profile_env: &profile,
+            jobs: 1,
+            srcdir: Path::new(SANDBOX_SRC),
+            pkgdir: Path::new(SANDBOX_PKG),
+            home: SANDBOX_HOME,
+            source_date_epoch: 1,
+            srcroot: None,
+            assetsdir: None,
+            fetch_env: vec![
+                ("NAWA_KEYS_DIR".to_string(), "/keys".to_string()),
+                ("NAWA_SIGN_KEY_B64".to_string(), "c2VjcmV0".to_string()),
+            ],
+        };
+        let env = whitelist(&spec);
+        for secret in SECRET_ENV_VARS {
+            assert!(
+                !env.iter().any(|(k, _)| k == secret),
+                "{secret} must never reach a build section"
+            );
+        }
+        assert!(env.iter().any(|(k, v)| k == "CFLAGS" && v == "-O2"));
+    }
+
     #[test]
     fn sde_is_newest_mtime_and_pinned_wins() {
         let d = std::env::temp_dir().join(format!("nawa-sde-{}", std::process::id()));
@@ -549,7 +616,10 @@ impl Default for BuildOpts {
             outdir: PathBuf::from("build/out"),
             env: vec![],
             check: CheckMode::Off,
-            isolation: Isolation::None,
+            // `env` is the default: build sections must not inherit
+            // nawa's environment (or see signing-key variables) unless
+            // the user explicitly opts into `none`
+            isolation: Isolation::Env,
             timeout_secs: 0,
             allow_network: false,
             allow_degraded: false,

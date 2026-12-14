@@ -7,8 +7,10 @@
 //!
 //! * A missing profile file is not an error — builds then use the toolchain
 //!   defaults, exactly as before profiles existed.
-//! * Flags already present in nawa's own environment win over the profile, so
-//!   `CFLAGS="-O3" nawa build foo` still works for one-off experiments.
+//! * The profile always wins: flags in nawa's own environment are *not*
+//!   inherited by build sections at `env` isolation and above (the
+//!   default), so a stray or poisoned `CFLAGS` in the caller's
+//!   environment cannot leak into a build. Edit the profile instead.
 
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
@@ -27,8 +29,9 @@ struct ProfileFile {
 #[derive(Debug, Clone, Default, Deserialize)]
 pub(crate) struct BuildProfile {
     /// `none` | `env` | `sandbox` | `closure`; `nawa build --isolation` wins.
-    /// Stored as a raw string because the default (`""`) must mean `none`
-    /// without making every older profile invalid.
+    /// Stored as a raw string; a missing/empty value means "unset" and
+    /// the caller applies the default level (`env`), so older profiles
+    /// stay valid.
     #[serde(default)]
     pub isolation: Option<String>,
     /// Per-section wall-clock timeout in seconds (sandbox levels only).
@@ -94,20 +97,17 @@ impl Profile {
         Ok(Some(p))
     }
 
-    /// Environment variables to export to build sections. Variables already
-    /// set in nawa's own environment are left alone (explicit beats profile).
+    /// Environment variables to export to build sections. The profile
+    /// is the only source: nawa's own environment is never consulted,
+    /// so a caller's `CFLAGS` cannot override (or poison) a build.
     pub fn env(&self) -> Vec<(String, String)> {
-        self.env_with(|k| std::env::var_os(k).is_some())
-    }
-
-    pub fn env_with(&self, already_set: impl Fn(&str) -> bool) -> Vec<(String, String)> {
         [
             ("CFLAGS", &self.cflags),
             ("CXXFLAGS", &self.cxxflags),
             ("LDFLAGS", &self.ldflags),
         ]
         .into_iter()
-        .filter(|(k, v)| !v.trim().is_empty() && !already_set(k))
+        .filter(|(_, v)| !v.trim().is_empty())
         .map(|(k, v)| (k.to_string(), v.trim().to_string()))
         .collect()
     }
@@ -142,7 +142,7 @@ min_kernel = "5.4"
     }
 
     #[test]
-    fn parses_build_table_and_missing_means_none() {
+    fn parses_build_table_and_missing_means_unset() {
         let b = Profile::parse_build(SHIPPED).unwrap();
         assert_eq!(b.isolation, None);
         assert_eq!(b.timeout, None);
@@ -158,16 +158,25 @@ min_kernel = "5.4"
     #[test]
     fn empty_flags_are_not_exported() {
         let p = Profile::parse(SHIPPED).unwrap();
-        let env = p.env_with(|_| false);
+        let env = p.env();
         let keys: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(keys, ["CFLAGS", "CXXFLAGS"]); // ldflags is empty
     }
 
     #[test]
-    fn existing_environment_wins() {
+    fn profile_flags_are_the_only_source() {
+        // Even with CFLAGS set in nawa's own environment, the profile
+        // value is what build sections get — the caller's environment
+        // is never consulted (it is cleared at `env` isolation anyway).
         let p = Profile::parse(SHIPPED).unwrap();
-        let env = p.env_with(|k| k == "CFLAGS");
-        assert_eq!(env, vec![("CXXFLAGS".to_string(), "-O2 -pipe".to_string())]);
+        let env = p.env();
+        assert_eq!(
+            env,
+            vec![
+                ("CFLAGS".to_string(), "-O2 -pipe".to_string()),
+                ("CXXFLAGS".to_string(), "-O2 -pipe".to_string()),
+            ]
+        );
     }
 
     #[test]

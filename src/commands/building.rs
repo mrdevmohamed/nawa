@@ -174,7 +174,10 @@ pub(crate) fn prepare_build(
         crate::nawa_verbose!("profile {arch}: {}", flags.join(" "));
     }
 
-    // isolation precedence: --isolation > profile [build] isolation > none
+    // isolation precedence: --isolation > profile [build] isolation > env
+    // (`env` is the default: build sections do not inherit nawa's
+    // environment or see signing-key variables unless `none` is chosen
+    // explicitly; Faseela CI passes --isolation sandbox itself)
     let build_profile = std::fs::read_to_string(ctx.profiles.join(format!("{arch}.toml")))
         .ok()
         .and_then(|raw| profile::Profile::parse_build(&raw).ok())
@@ -183,7 +186,7 @@ pub(crate) fn prepare_build(
         Some(s) => buildenv::Isolation::parse(s)?,
         None => match build_profile.isolation.as_deref() {
             Some(s) if !s.trim().is_empty() => buildenv::Isolation::parse(s)?,
-            _ => buildenv::Isolation::None,
+            _ => buildenv::Isolation::Env,
         },
     };
     let timeout_secs = timeout.or(build_profile.timeout).unwrap_or(0);

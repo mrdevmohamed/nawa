@@ -24,8 +24,8 @@ Nawa supports four isolation levels:
 
 | Level | Summary |
 |---|---|
-| none | Build without an additional isolation environment. |
-| env | Use a controlled build environment. |
+| none | Inherit Nawa's environment (signing-key variables are always stripped). Explicit opt-in only. |
+| env | Use a controlled, whitelisted build environment. This is the default. |
 | sandbox | Run build sections in a filesystem/process sandbox. |
 | closure | Assemble a build root from the recipe's declared dependency closure. |
 
@@ -35,7 +35,7 @@ Select the level for one build:
 nawa build --isolation sandbox hello
 ~~~
 
-A default can be set in the architecture profile's [build] table. See [Build isolation](build-isolation.md) for the detailed behavior, filesystem model, and limitations.
+Without `--isolation` or a profile setting, builds run at `env`: build sections see only a whitelisted environment, never Nawa's own, and the signing-key variables (`NAWA_SIGN_KEY`, `NAWA_KEYS_DIR`, `NAWA_SIGN_KEY_B64`) are stripped at every level, including `none`. Archives are normalised (deterministic timestamps, `source_date_epoch`/`build_id` in `.PKGINFO`) at every level. A default can be set in the architecture profile's [build] table. See [Build isolation](build-isolation.md) for the detailed behavior, filesystem model, and limitations.
 
 Isolation depends on host kernel features. Nawa fails rather than silently weakening a requested isolation level. --allow-degraded explicitly permits continuing when a required host feature is unavailable; use it only when you understand the reduced isolation.
 
@@ -107,7 +107,7 @@ timeout = 14400
 slim = true
 ~~~
 
-The [profile] table supplies compiler/linker flags and a default job count. Existing CFLAGS, CXXFLAGS, or LDFLAGS already present in Nawa's environment take precedence over profile values. The [build] table controls the default isolation, per-section timeout, and post-install slimming policy.
+The [profile] table supplies compiler/linker flags and a default job count. CFLAGS, CXXFLAGS, or LDFLAGS in Nawa's own environment are not inherited by build sections at `env` isolation and above; the profile is the only source of those flags. The [build] table controls the default isolation, per-section timeout, and post-install slimming policy.
 
 ## Reproducibility and cache reuse
 

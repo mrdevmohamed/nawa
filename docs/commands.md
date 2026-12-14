@@ -39,7 +39,7 @@ Useful build options:
 
 - --check: run the recipe's check section; failure stops the build.
 - --check-nonfatal: run checks but report failures as warnings.
-- --isolation LEVEL: select none, env, sandbox, or closure.
+- --isolation LEVEL: select none, env (the default), sandbox, or closure. Build sections never see the signing-key variables, even at none.
 - --offline: refuse network access and use verified cached inputs only.
 - --use-cache: reuse a matching package archive when supported by the isolation level.
 - --rebuild-check: build twice in separate work directories and compare archive hashes.
