@@ -159,4 +159,101 @@ mod tests {
         );
         assert!(toml::from_str::<PackageRelations>("schema=1\nconflicts=[]").is_err());
     }
+
+    #[test]
+    fn every_operator_at_the_boundary() {
+        // at exactly the wanted version only =, >= and <= hold
+        for (op, at_equal) in [
+            ("=", true),
+            ("!=", false),
+            (">", false),
+            ("<", false),
+            (">=", true),
+            ("<=", true),
+        ] {
+            let req = Requirement::parse(&format!("lib{op}2-1")).unwrap();
+            assert_eq!(req.matches("2-1"), at_equal, "lib{op}2-1 vs 2-1");
+        }
+        // one release either side flips the strict operators
+        assert!(Requirement::parse("lib>2-1").unwrap().matches("2-2"));
+        assert!(!Requirement::parse("lib>2-1").unwrap().matches("2-0"));
+        assert!(Requirement::parse("lib<2-1").unwrap().matches("2-0"));
+        assert!(Requirement::parse("lib!=2-1").unwrap().matches("2-2"));
+        assert!(!Requirement::parse("lib>=2-1").unwrap().matches("1-99"));
+        assert!(!Requirement::parse("lib<=2-1").unwrap().matches("3-1"));
+    }
+
+    #[test]
+    fn epoch_and_leading_zero_release_in_requirements() {
+        let req = Requirement::parse("lib>=1:2.0-01").unwrap();
+        assert_eq!(req.canonical(), "lib>=1:2.0-01");
+        assert!(req.matches("1:2.0-1"), "rel 01 is rel 1");
+        assert!(req.matches("1:2.0-2"));
+        assert!(!req.matches("2.0-99"), "no epoch loses to epoch 1");
+        assert!(Requirement::parse("lib=1-01").unwrap().matches("1-1"));
+    }
+
+    #[test]
+    fn package_name_boundaries() {
+        assert!(Requirement::parse(&"a".repeat(128)).is_ok());
+        assert!(Requirement::parse(&"a".repeat(129)).is_err());
+        for ok in ["libstdc++", "Lib-1.2_x", "7zip"] {
+            assert!(Requirement::parse(ok).is_ok(), "{ok}");
+        }
+        for bad in ["+lib", "-lib", ".lib", "lib foo", "lib/foo", "lib:foo"] {
+            assert!(Requirement::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn version_rel_boundaries() {
+        // the release must fit a u32 and be positive
+        assert!(Requirement::parse("lib>=1-4294967295").is_ok());
+        assert!(Requirement::parse("lib>=1-4294967296").is_err());
+        for bad in ["lib>=", "lib>=-1", "lib>=1-", "lib>=.1-1", "lib>=-"] {
+            assert!(Requirement::parse(bad).is_err(), "{bad}");
+        }
+        assert!(Requirement::parse("lib>=1~rc1-1").is_ok());
+        let long = format!("lib>={}-1", "1".repeat(129));
+        assert!(Requirement::parse(&long).is_err(), "version over 128 chars");
+    }
+
+    #[test]
+    fn normalize_preserves_order_and_relations_schema_is_checked() {
+        // distinct constraints on one name coexist, in declaration order
+        assert_eq!(
+            normalize_requirements(&["lib>=1-1".into(), "lib<3-1".into()], "rundeps").unwrap(),
+            vec!["lib>=1-1".to_string(), "lib<3-1".to_string()]
+        );
+        let dup = normalize_requirements(&["lib".into(), " lib ".into()], "conflicts")
+            .unwrap_err();
+        assert!(dup.contains("conflicts"), "{dup}");
+        for schema in [0, 2] {
+            let rel = PackageRelations {
+                schema,
+                conflicts: vec![],
+                replaces: vec![],
+            };
+            assert!(rel.normalized().is_err(), "schema {schema}");
+        }
+        let rel = PackageRelations {
+            schema: 1,
+            conflicts: vec![" old < 2-1 ".into()],
+            replaces: vec!["old".into()],
+        }
+        .normalized()
+        .unwrap();
+        assert_eq!(rel.conflicts, vec!["old<2-1".to_string()]);
+        assert_eq!(rel.replaces, vec!["old".to_string()]);
+    }
+
+    #[test]
+    fn depends_on_matches_the_exact_name_only() {
+        assert!(depends_on("lib>=1-1", "lib"));
+        assert!(depends_on("lib", "lib"));
+        assert!(!depends_on("libx>=1-1", "lib"), "no prefix matching");
+        assert!(!depends_on("lib", "libx"));
+        assert!(!depends_on("lib>>1-1", "lib"), "malformed never matches");
+        assert!(!depends_on("", "lib"));
+    }
 }

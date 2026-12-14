@@ -124,4 +124,78 @@ mod tests {
         assert!(!is_archive_arg("gzip"));
         assert!(!is_archive_arg("libstdc++"));
     }
+
+    #[test]
+    fn ensure_inside_root_symlink_rules() {
+        let base = crate::testutil::tmpdir("pathutil-inside");
+        let root = base.join("root");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(root.join("usr/lib")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        // merged-usr style relative link staying inside the root is fine,
+        // even for a not-yet-existing file below it
+        std::os::unix::fs::symlink("usr/lib", root.join("lib")).unwrap();
+        ensure_inside_root(&root, &root.join("lib/new.so")).unwrap();
+        ensure_inside_root(&root, &root.join("usr/share/doc/new")).unwrap();
+        ensure_inside_root(&root, &root).unwrap();
+        // a link escaping the root, and a dangling link, are refused
+        std::os::unix::fs::symlink(&outside, root.join("escape")).unwrap();
+        assert!(ensure_inside_root(&root, &root.join("escape/file")).is_err());
+        std::os::unix::fs::symlink("/nonexistent-nawa-target", root.join("dangle")).unwrap();
+        assert!(ensure_inside_root(&root, &root.join("dangle/file")).is_err());
+        assert!(ensure_inside_root(&root, &outside.join("file")).is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn is_under_root_is_not_a_string_prefix_check() {
+        let base = crate::testutil::tmpdir("pathutil-under");
+        let root = base.join("root");
+        let sibling = base.join("root2");
+        std::fs::create_dir_all(root.join("child")).unwrap();
+        std::fs::create_dir_all(&sibling).unwrap();
+        assert!(is_under_root(&root, &root).unwrap());
+        assert!(is_under_root(&root, &root.join("child")).unwrap());
+        assert!(
+            !is_under_root(&root, &sibling).unwrap(),
+            "root2 shares a name prefix with root but is not under it"
+        );
+        assert!(is_under_root(&root, &base.join("missing")).is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn archive_arg_edges_and_quiet_removal_kinds() {
+        assert!(is_archive_arg("a/b"));
+        assert!(is_archive_arg(".nawa.tar.zst"));
+        assert!(!is_archive_arg(""));
+        assert!(
+            !is_archive_arg("a-1-1.NAWA.TAR.ZST"),
+            "suffix check is case-sensitive"
+        );
+        let base = crate::testutil::tmpdir("pathutil-quiet");
+        let dir = base.join("dir");
+        let file = base.join("file");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&file, b"x").unwrap();
+        // each helper removes only its own kind, and neither panics on
+        // a missing path
+        remove_file_quietly(&dir);
+        assert!(dir.is_dir());
+        remove_dir_quietly(&file);
+        assert!(file.is_file());
+        remove_file_quietly(base.join("missing"));
+        remove_dir_quietly(base.join("missing"));
+        remove_file_quietly(&file);
+        assert!(!file.exists());
+        // managed dirs: nested creation is idempotent, never group/other
+        // writable beyond 0755
+        let nested = base.join("var/cache/nawa");
+        create_managed_dirs(&nested).unwrap();
+        create_managed_dirs(&nested).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&nested).unwrap().permissions().mode();
+        assert_eq!(mode & 0o022, 0, "mode {mode:o}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

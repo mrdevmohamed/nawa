@@ -509,4 +509,47 @@ mod tests {
         let dup = names.iter().zip(names.iter().skip(1)).find(|(a, b)| a == b);
         assert!(dup.is_none(), "duplicate entries in resolution order");
     }
+
+    #[test]
+    fn diamond_and_duplicate_targets_resolve_once() {
+        let known = graph(&[
+            ("d", &[]),
+            ("b", &["d"]),
+            ("c", &["d"]),
+            ("a", &["b", "c"]),
+        ]);
+        let order = resolve(
+            &["a".to_string(), "a".to_string(), "b".to_string()],
+            &HashSet::new(),
+            &known,
+        )
+        .unwrap();
+        assert_eq!(names(&order), vec!["d", "b", "c", "a"]);
+    }
+
+    #[test]
+    fn self_build_dependency_is_a_cycle_and_unknown_targets_error() {
+        let known = graph(&[("a", &["a"])]);
+        let err = resolve(&["a".to_string()], &HashSet::new(), &known).unwrap_err();
+        assert!(format!("{err:#}").contains("circular"), "{err:#}");
+        let err = resolve(&["ghost".to_string()], &HashSet::new(), &known).unwrap_err();
+        assert!(format!("{err:#}").contains("unknown package"), "{err:#}");
+        // ...but an installed name without a recipe needs no resolution
+        let order = resolve(&["ghost".to_string()], &set(&["ghost"]), &known).unwrap();
+        assert!(order.is_empty());
+        assert!(resolve(&[], &HashSet::new(), &known).unwrap().is_empty());
+    }
+
+    #[test]
+    fn runtime_self_and_malformed_requirements_do_not_block_resolution() {
+        // a package requiring itself at run time, a malformed requirement
+        // and an external name are all ordering no-ops, not errors
+        let known: BTreeMap<String, Recipe> =
+            [("app", rec_with_run("app", &[], &["app", "lib>>1-1", "ghost"]))]
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect();
+        let order = resolve(&["app".to_string()], &HashSet::new(), &known).unwrap();
+        assert_eq!(names(&order), vec!["app"]);
+    }
 }

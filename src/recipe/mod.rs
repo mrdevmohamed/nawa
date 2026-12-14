@@ -777,4 +777,65 @@ dir = "rust"
             assert!(result.is_err(), "{bad} must be rejected");
         }
     }
+
+    #[test]
+    fn expand_escapes_unknown_and_unterminated_placeholders() {
+        let rec: Recipe = toml::from_str(SAMPLE).unwrap();
+        let ctx = ExpandCtx {
+            jobs: 8,
+            pkgdir: PathBuf::from("/tmp/pkg"),
+            srcdir: PathBuf::from("/tmp/src"),
+            arch: "x86_64".into(),
+            srcroot: None,
+            assetsdir: None,
+        };
+        // %%{ escapes to a literal placeholder, the next one still expands
+        assert_eq!(rec.expand("%%{name} %{name}", &ctx), "%{name} gzip");
+        // bare %% (shell ${var%%pat}) is left alone
+        assert_eq!(rec.expand("echo ${x%%pat}", &ctx), "echo ${x%%pat}");
+        // unknown, empty and unterminated placeholders stay literal
+        assert_eq!(rec.expand("%{nope} %{} %{name", &ctx), "%{nope} %{} %{name");
+        // adjacent placeholders and non-ASCII script text survive
+        assert_eq!(
+            rec.expand("é %{name}-%{version}-%{rel}-%{arch}", &ctx),
+            "é gzip-1.13-2-x86_64"
+        );
+    }
+
+    #[test]
+    fn expand_never_reexpands_substituted_values() {
+        // single-pass: a value that itself looks like a placeholder is
+        // inserted verbatim, not expanded a second time
+        let rec: Recipe = toml::from_str(SAMPLE).unwrap();
+        let ctx = ExpandCtx {
+            jobs: 8,
+            pkgdir: PathBuf::from("/tmp/%{jobs}"),
+            srcdir: PathBuf::from("/tmp/src"),
+            arch: "x86_64".into(),
+            srcroot: None,
+            assetsdir: None,
+        };
+        assert_eq!(rec.expand("DESTDIR=%{pkgdir}", &ctx), "DESTDIR=/tmp/%{jobs}");
+    }
+
+    #[test]
+    fn validate_rejects_empty_identity_and_versioned_build_deps() {
+        let base: Recipe = toml::from_str(SAMPLE).unwrap();
+        let mutations: [fn(&mut Recipe); 7] = [
+            |r: &mut Recipe| r.package.name = String::new(),
+            |r: &mut Recipe| r.package.version = String::new(),
+            |r: &mut Recipe| r.package.name = "../gzip".into(),
+            |r: &mut Recipe| r.package.version = "1/13".into(),
+            // version requirements belong on runtime deps only
+            |r: &mut Recipe| r.depends.build = vec!["zlib>=1-1".into()],
+            |r: &mut Recipe| r.depends.check = vec!["bad/name".into()],
+            |r: &mut Recipe| r.depends.run = vec!["lib>>1-1".into()],
+        ];
+        for mutate in mutations {
+            let mut rec = base.clone();
+            mutate(&mut rec);
+            assert!(rec.validate().is_err());
+        }
+        base.validate().unwrap();
+    }
 }
