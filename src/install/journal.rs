@@ -115,8 +115,15 @@ impl Journal {
         }
         file.sync_data()?;
         if let Some(dir) = path.parent() {
-            if let Ok(d) = std::fs::File::open(dir) {
-                let _ = d.sync_all();
+            // the journal file itself is durable; its directory entry must
+            // be too, or a power cut can lose the journal entirely
+            match std::fs::File::open(dir).and_then(|d| d.sync_all()) {
+                Ok(()) => {}
+                Err(e) => crate::nawa_warn!(
+                    "could not sync journal directory {}: {e} (crash recovery may not see {})",
+                    dir.display(),
+                    path.display()
+                ),
             }
         }
         Ok(Journal {
@@ -263,7 +270,14 @@ pub(crate) fn undo_steps(steps: &[Step], bak_root: &Path) {
             Step::Db { dir, backup } => {
                 crate::adapters::pathutil::remove_dir_quietly(dir);
                 if let Some(b) = backup {
-                    let _ = copy_dir(b, dir);
+                    // a failed db restore leaves the database describing a
+                    // transaction whose files were rolled back — say so
+                    if let Err(e) = copy_dir(b, dir) {
+                        crate::nawa_warn!(
+                            "could not restore package database {} from its backup: {e:#}",
+                            dir.display()
+                        );
+                    }
                 }
             }
         }

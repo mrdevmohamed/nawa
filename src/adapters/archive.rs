@@ -273,7 +273,14 @@ pub(crate) fn extract_entry_into<R: Read>(
     // Apply directory modes explicitly so e.g. /tmp keeps its sticky bit.
     if entry.header().entry_type().is_dir() {
         if let Ok(mode) = entry.header().mode() {
-            let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(mode));
+            if let Err(e) =
+                std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(mode))
+            {
+                crate::nawa_warn!(
+                    "could not set permissions on {}: {e} (directory mode may differ from the archive)",
+                    dest.display()
+                );
+            }
         }
     }
     Ok(())
