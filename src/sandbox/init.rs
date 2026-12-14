@@ -160,14 +160,17 @@ fn common_prep(spec: &SandboxSpec) -> Result<()> {
 
     // umask 022 (§6): environment variables cannot carry it
     umask(rustix::fs::Mode::from_raw_mode(0o022));
-    // RLIMIT_CORE = 0 (§4.5)
-    let _ = setrlimit(
+    // RLIMIT_CORE = 0 (§4.5). Fail closed like the other limits above:
+    // a core dump from inside the sandbox can leak build/plugin memory
+    // to wherever the host core pattern points.
+    setrlimit(
         Resource::Core,
         Rlimit {
             current: Some(0),
             maximum: Some(0),
         },
-    );
+    )
+    .map_err(|e| anyhow::anyhow!("set RLIMIT_CORE=0 in the sandbox: {e}"))?;
     // PR_SET_NO_NEW_PRIVS: even a setuid binary inside cannot regain power
     sys::no_new_privs()?;
     // drop every capability (§4.1): builds and plugins need none

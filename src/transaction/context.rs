@@ -87,8 +87,9 @@ pub(crate) fn begin_operation(
     Ok(handle)
 }
 
-/// A handle that records nothing (commands that opt out, unit tests).
-#[allow(dead_code)]
+/// A handle that records nothing (unit tests only — production commands
+/// always record through [`begin_operation`]).
+#[cfg(test)]
 pub(crate) fn no_history() -> OperationHandle {
     OperationHandle {
         root: PathBuf::new(),

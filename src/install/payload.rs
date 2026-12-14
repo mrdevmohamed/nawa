@@ -523,9 +523,13 @@ fn retire_obsolete_files(
                         p.display()
                     );
                 }
-                // files are moved into the undo journal, not deleted yet
+                // files are moved into the undo journal, not deleted yet;
+                // a failure here must abort (the caller rolls back) rather
+                // than leave a file the db no longer lists
                 Ok(_) => {
-                    let _ = tx.remove(&p);
+                    tx.remove(&p).with_context(|| {
+                        format!("retire obsolete file {}", p.display())
+                    })?;
                 }
                 Err(_) => {} // already gone — nothing to remove for it
             }
@@ -703,7 +707,12 @@ pub(crate) fn move_tree(
             // carry the staged directory's mode over: create_dir_all applies
             // the umask, which would strip e.g. the sticky bit from /tmp
             let md = std::fs::symlink_metadata(&from)?;
-            let _ = std::fs::set_permissions(&to, md.permissions());
+            if let Err(e) = std::fs::set_permissions(&to, md.permissions()) {
+                crate::nawa_warn!(
+                    "could not set permissions on {}: {e} (directory mode may differ from the package)",
+                    to.display()
+                );
+            }
             move_tree(&from, &to, root, old_hashes, diverted, tx)?;
         } else {
             if let Some(parent) = to.parent() {
