@@ -35,6 +35,7 @@ pub(crate) fn cmd_fetch(
     sources_only: bool,
     offline_flag: bool,
     allow_degraded: bool,
+    allow_unsigned: bool,
 ) -> Result<()> {
     let offline = offline_flag || super::offline_from_env()?;
     crate::fetch::set_offline(offline);
@@ -108,6 +109,7 @@ pub(crate) fn cmd_fetch(
             sources_only,
             offline,
             allow_degraded,
+            allow_unsigned,
         )
         .with_context(|| format!("fetching sources for {}", rec.id()))?;
     }
@@ -158,6 +160,7 @@ fn fetch_one(
     sources_only: bool,
     offline: bool,
     allow_degraded: bool,
+    allow_unsigned: bool,
 ) -> Result<()> {
     if offline && rec.sandbox.network {
         bail!(
@@ -215,6 +218,7 @@ fn fetch_one(
         None,
         false, // use_cache: fetch runs are never cached
         offline,
+        allow_unsigned,
     )?;
     let sandboxed = opts.isolation >= buildenv::Isolation::Sandbox;
     let sandbox_base = if sandboxed {
@@ -315,6 +319,7 @@ fn fetch_legacy_source(rec: &recipe::Recipe, ctx: &Ctx, cache_dir: &std::path::P
 }
 
 /// `nawa fetch` with its argument check: names or `--all`, never neither.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn cmd_fetch_checked(
     ctx: &Ctx,
     names: &[String],
@@ -323,6 +328,7 @@ pub(crate) fn cmd_fetch_checked(
     sources_only: bool,
     offline: bool,
     allow_degraded: bool,
+    allow_unsigned: bool,
 ) -> Result<()> {
     if !all && names.is_empty() {
         bail!("`nawa fetch` needs recipe names or --all");
@@ -335,5 +341,6 @@ pub(crate) fn cmd_fetch_checked(
         sources_only,
         offline,
         allow_degraded,
+        allow_unsigned,
     )
 }

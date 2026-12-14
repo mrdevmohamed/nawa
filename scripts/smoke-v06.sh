@@ -27,7 +27,7 @@ echo "== 1. build a signed local repo =="
 $NAWA keygen --out "$KEYS" >/dev/null
 $MKFAKE demo 1.0 1 "$WORK/demo-1.0-1.nawa.tar.zst" "usr/bin/demo=v1" >/dev/null
 $MKFAKE demo 2.0 1 "$WORK/demo-2.0-1.nawa.tar.zst" "usr/bin/demo=v2" >/dev/null
-$NAWA install --root "$ROOT" "$WORK/demo-1.0-1.nawa.tar.zst"
+$NAWA install --allow-unsigned --root "$ROOT" "$WORK/demo-1.0-1.nawa.tar.zst"
 grep -q v1 "$ROOT/usr/bin/demo"
 $NAWA sign "$WORK/demo-2.0-1.nawa.tar.zst" --key "$KEYS/nawa.sec" >/dev/null
 mkdir -p "$REPO" && cp "$WORK/demo-2.0-1.nawa.tar.zst" "$WORK/demo-2.0-1.nawa.tar.zst.sig" "$REPO/"

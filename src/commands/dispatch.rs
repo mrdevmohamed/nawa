@@ -162,6 +162,7 @@ fn run_package_command(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             offline,
             install,
             force,
+            allow_unsigned,
         } => {
             let mode = if check_nonfatal {
                 crate::build::CheckMode::Warn
@@ -183,6 +184,7 @@ fn run_package_command(ctx: &Ctx, cmd: Cmd) -> Result<()> {
                 offline,
                 install,
                 force,
+                allow_unsigned,
             )
         }
         Cmd::Install {
@@ -195,7 +197,11 @@ fn run_package_command(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             let mode = resolve_mode(source.build, source.from_repo, source.from.as_deref())?;
             cmd_install(ctx, &targets, &flags, no_deps, key, mode, source.repo)
         }
-        Cmd::Outdated { from, json } => cmd_outdated(ctx, from.as_deref(), json),
+        Cmd::Outdated {
+            from,
+            json,
+            allow_unsigned,
+        } => cmd_outdated(ctx, from.as_deref(), json, allow_unsigned),
         Cmd::Update {
             names,
             flags,
@@ -273,11 +279,17 @@ fn run_package_command(ctx: &Ctx, cmd: Cmd) -> Result<()> {
                 },
             )
         }
-        Cmd::Rollback { name, dry_run, yes } => crate::install::rollback(
+        Cmd::Rollback {
+            name,
+            dry_run,
+            yes,
+            allow_unsigned,
+        } => crate::install::rollback_with_allow_unsigned(
             &name,
             &ctx.root,
             &|prompt| crate::presentation::confirm::confirm(prompt, yes),
             dry_run,
+            allow_unsigned,
         ),
         Cmd::History { action, limit } => cmd_history(ctx, action, limit),
         other => run_repo_command(ctx, other),
@@ -379,6 +391,7 @@ fn run_repo_command(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             sources_only,
             offline,
             allow_degraded,
+            allow_unsigned,
         } => cmd_fetch_checked(
             ctx,
             &names,
@@ -387,6 +400,7 @@ fn run_repo_command(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             sources_only,
             offline,
             allow_degraded,
+            allow_unsigned,
         ),
         Cmd::Recipe { action } => cmd_recipe(ctx, action),
         Cmd::Clean { category, dry_run } => {

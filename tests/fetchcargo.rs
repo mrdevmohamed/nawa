@@ -1381,6 +1381,7 @@ install -Dm755 {target_q}/release/nawa %{{pkgdir}}/usr/bin/nawa
             "--root",
             root.to_str().unwrap(),
             "install",
+            "--allow-unsigned",
             archive.to_str().unwrap(),
         ])
         .output()

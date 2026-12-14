@@ -13,19 +13,40 @@ use crate::install::payload::save_undo;
 use crate::install::previous::{resolve_previous, synthesize_entry};
 use crate::install::{
     inspect_archive_state, install_archive, install_archive_from_index_proof,
-    install_archive_pinned, FileJournalId, IndexProofOpts, InstallOpts,
+    install_archive_verified, FileJournalId, IndexProofOpts, InstallAuth, InstallOpts,
 };
 
-/// Restore the version recorded in the undo log for `name`.
-///
-/// `confirm` is the caller's prompt (presentation): this layer never
-/// imports presentation, so the handler passes its own confirm function
-/// in — the same port idea as `UserInteraction::confirm`.
+/// Restore the version recorded in the undo log for `name`, refusing any
+/// restore source without recorded authentication evidence. See
+/// [`rollback_with_allow_unsigned`] for the explicit opt-in.
+#[cfg(test)]
 pub(crate) fn rollback(
     name: &str,
     root: &Path,
     confirm: &dyn Fn(&str) -> Result<()>,
     dry_run: bool,
+) -> Result<()> {
+    rollback_with_allow_unsigned(name, root, confirm, dry_run, false)
+}
+
+/// [`rollback`] with the operator's explicit `--allow-unsigned` decision.
+///
+/// `confirm` is the caller's prompt (presentation): this layer never
+/// imports presentation, so the handler passes its own confirm function
+/// in — the same port idea as `UserInteraction::confirm`.
+///
+/// `allow_unsigned` is required only for the legacy restore source: an
+/// undo record with no artifact digest, where the version-named cache
+/// archive is all that remains and its bytes were never authenticated.
+/// Without the flag that path is refused outright instead of silently
+/// reinstalling cached bytes (review finding #5). Restores backed by a
+/// recorded digest + provenance never need it.
+pub(crate) fn rollback_with_allow_unsigned(
+    name: &str,
+    root: &Path,
+    confirm: &dyn Fn(&str) -> Result<()>,
+    dry_run: bool,
+    allow_unsigned: bool,
 ) -> Result<()> {
     let db = Db::new(root);
     crate::adapters::db::validate_name(name)?;
@@ -67,7 +88,7 @@ pub(crate) fn rollback(
 
     // Verify exact archived bytes and retained authentication evidence before
     // opening a transaction or touching the installed package.
-    let source = pick_restore_source(root, name, &prev)?;
+    let source = pick_restore_source(root, name, &prev, allow_unsigned)?;
 
     let archive_for_snapshot = match &source {
         RestoreSource::SignedIndex { object, .. }
@@ -101,7 +122,7 @@ pub(crate) fn rollback(
         )?;
         let file_journal = FileJournalId::for_step(tx, step_no);
 
-        let (result, proof) = install_restore_source(source, root, file_journal);
+        let (result, proof) = install_restore_source(source, root, file_journal, allow_unsigned);
 
         crate::install::record_install_outcome(
             &mut recorder,
@@ -137,6 +158,7 @@ enum RestoreSource {
         object: PathBuf,
         digest: String,
         proof: String,
+        auth: InstallAuth,
     },
     Legacy {
         archive: PathBuf,
@@ -145,7 +167,12 @@ enum RestoreSource {
 
 /// Verify the exact archived bytes and the retained authentication evidence
 /// of the version to restore, before any transaction is opened.
-fn pick_restore_source(root: &Path, name: &str, prev: &Entry) -> Result<RestoreSource> {
+fn pick_restore_source(
+    root: &Path,
+    name: &str,
+    prev: &Entry,
+    allow_unsigned: bool,
+) -> Result<RestoreSource> {
     let source = if !prev.artifact_sha256.is_empty() {
         let digest = prev.artifact_sha256.clone();
         let object = artifact::verify_stored(root, &digest).map_err(|e| {
@@ -163,15 +190,36 @@ fn pick_restore_source(root: &Path, name: &str, prev: &Entry) -> Result<RestoreS
                 verify_retained_detached_proof(root, &digest)?;
                 RestoreSource::Detached { object, digest }
             }
-            Some("local-build") | Some("unsigned-bootstrap") | None => {
-                let proof = provenance
-                    .as_ref()
-                    .map(|p| p.authentication.clone())
-                    .unwrap_or_else(|| "no provenance record".to_string());
+            Some("local-build") => RestoreSource::Pinned {
+                object,
+                digest,
+                proof: "local-build".to_string(),
+                auth: InstallAuth::LocalBuild,
+            },
+            Some("unsigned-bootstrap") => RestoreSource::Pinned {
+                object,
+                digest,
+                proof: "unsigned-bootstrap".to_string(),
+                auth: InstallAuth::Detached { trusted: false },
+            },
+            None => {
+                // A digest with no provenance record: the bytes are
+                // pinned, but nothing records how (or whether) they were
+                // ever authenticated. That is the legacy situation in
+                // modern dress — refuse without the explicit flag.
+                if !allow_unsigned {
+                    bail!(
+                        "no provenance record for the archived original of {name} — rollback refused\n(pass --allow-unsigned to restore it unauthenticated)"
+                    );
+                }
+                crate::nawa_warn!(
+                    "restoring {name} with no provenance record because --allow-unsigned was specified"
+                );
                 RestoreSource::Pinned {
                     object,
                     digest,
-                    proof,
+                    proof: "no provenance record (--allow-unsigned)".to_string(),
+                    auth: InstallAuth::Detached { trusted: false },
                 }
             }
             Some(other) => bail!("unsupported provenance authentication {other:?}"),
@@ -186,6 +234,16 @@ fn pick_restore_source(root: &Path, name: &str, prev: &Entry) -> Result<RestoreS
                 archive.display()
             );
         }
+        if !allow_unsigned {
+            bail!(
+                "the undo record for {name} has no artifact digest (legacy record), so the cached archive {} cannot be authenticated — rollback refused\n(pass --allow-unsigned to reinstall the cached archive unauthenticated, or reinstall the version from a trusted repository)",
+                archive.display()
+            );
+        }
+        crate::nawa_warn!(
+            "restoring legacy cached archive {} unauthenticated because --allow-unsigned was specified",
+            archive.display()
+        );
         let _ = artifact::import_legacy(root, &archive);
         RestoreSource::Legacy { archive }
     };
@@ -198,6 +256,7 @@ fn install_restore_source(
     source: RestoreSource,
     root: &Path,
     file_journal: Option<FileJournalId>,
+    allow_unsigned: bool,
 ) -> (Result<Entry>, String) {
     match source {
         RestoreSource::SignedIndex { object, digest } => (
@@ -220,17 +279,23 @@ fn install_restore_source(
             "signed-index proof re-verified".to_string(),
         ),
         RestoreSource::Detached { object, digest } => (
-            install_archive_pinned(
+            // The retained detached proof was re-verified in
+            // pick_restore_source; carry that authentication through
+            // instead of re-running the standalone policy (which would
+            // need allow_unsigned and would downgrade provenance).
+            install_archive_verified(
                 &object,
                 root,
                 InstallOpts {
                     force: false,
-                    allow_unsigned: true,
+                    allow_unsigned: false,
                     key: None,
                     reason: crate::adapters::db::InstallReason::Keep,
-                    pinned_sha: Some(&digest),
+                    pinned_sha: None,
                     file_journal,
                 },
+                &digest,
+                InstallAuth::Detached { trusted: true },
             ),
             "detached signature re-verified".to_string(),
         ),
@@ -238,29 +303,34 @@ fn install_restore_source(
             object,
             digest,
             proof,
+            auth,
         } => (
-            install_archive_pinned(
+            install_archive_verified(
                 &object,
                 root,
                 InstallOpts {
                     force: false,
-                    allow_unsigned: true,
+                    allow_unsigned: false,
                     key: None,
                     reason: crate::adapters::db::InstallReason::Keep,
-                    pinned_sha: Some(&digest),
+                    pinned_sha: None,
                     file_journal,
                 },
+                &digest,
+                auth,
             ),
             proof,
         ),
         RestoreSource::Legacy { archive } => (
-            // Legacy records carry no digest, so the modern linked installer
-            // cannot verify them anyway; keep the established unsigned path.
+            // Legacy records carry no digest and no authentication proof;
+            // pick_restore_source has already refused this path unless
+            // the operator explicitly passed --allow-unsigned, which is
+            // threaded through here (never hardcoded).
             install_archive(
                 &archive,
                 root,
                 false,
-                true,
+                allow_unsigned,
                 None,
                 crate::adapters::db::InstallReason::Explicit,
             ),
@@ -312,8 +382,11 @@ pub(crate) fn verify_retained_index_proof(root: &Path, digest: &str) -> Result<(
 }
 
 /// Re-verify a retained detached-signature proof: the archived signature
-/// sidecar must verify the object bytes under the archived (or a current
-/// trust-store) key.
+/// sidecar must verify the object bytes under a key that is either in the
+/// current trust store, or the exact key pinned in the provenance record
+/// at install time (fingerprint match + trusted_at_install). The key
+/// embedded in the retained signature is never trusted on its own —
+/// without the provenance pin it is just a self-signed archive again.
 pub(crate) fn verify_retained_detached_proof(root: &Path, digest: &str) -> Result<()> {
     let dir = artifact::object_path(root, digest)?
         .parent()
@@ -324,7 +397,32 @@ pub(crate) fn verify_retained_detached_proof(root: &Path, digest: &str) -> Resul
         bail!("the retained detached signature for this artifact is missing — cannot re-verify");
     }
     let object = artifact::object_path(root, digest)?;
-    sign::verify_for_install_with_sig(&object, &sig_path, root, None, false)
+    // current trust store first: a still-trusted signer needs no pin
+    if sign::verify_for_install_with_sig(&object, &sig_path, root, None, false).is_ok() {
+        return Ok(());
+    }
+    let provenance = artifact::load_provenance(root, digest)?
+        .context("no provenance record for this artifact — cannot re-verify its detached signature")?;
+    if provenance.authentication != "detached-signature" {
+        bail!(
+            "provenance for this artifact records {:?}, not a detached signature — cannot re-verify",
+            provenance.authentication
+        );
+    }
+    let proof = provenance
+        .signature
+        .context("provenance record carries no retained signature proof — cannot re-verify")?;
+    if !proof.trusted_at_install {
+        bail!("the retained signature was not trusted at install time — cannot re-verify");
+    }
+    let sf = sign::read_sig_file(&sig_path)
+        .with_context(|| format!("parse retained signature {}", sig_path.display()))?;
+    if artifact::key_fingerprint(&sf.embedded.to_bytes()) != proof.signer_fingerprint {
+        bail!(
+            "the retained signature's key does not match the signer pinned in the provenance record — cannot re-verify"
+        );
+    }
+    sign::verify(&object, &sf.embedded, &sf.sig)
         .context("the retained detached signature no longer verifies")
 }
 

@@ -33,7 +33,7 @@ The corresponding environment variables and configuration-file settings are docu
 | nawa upgrade [NAME...] | Upgrade installed packages from a configured binary repository; with names, only those (plus required dependencies). |
 | nawa remove NAME... | Remove installed packages in one transaction, dependents first. --dry-run shows the plan and changes nothing. |
 | nawa autoremove | Remove dependencies that are no longer needed. |
-| nawa rollback NAME | Restore a package version recorded in its rollback state. Asks for confirmation unless --yes; --dry-run (or -n) shows what would be rolled back and changes nothing. |
+| nawa rollback NAME | Restore a package version recorded in its rollback state. Asks for confirmation unless --yes; --dry-run (or -n) shows what would be rolled back and changes nothing. A legacy record with no artifact digest/provenance is refused unless --allow-unsigned is passed. |
 
 Useful build options:
 
@@ -57,7 +57,7 @@ Useful install/update options:
 - --from-repo: require packages from the binary repository.
 - --repo DIR_OR_URL: override the repository for the command.
 - --force: allow replacement of files owned by another package where supported.
-- --allow-unsigned: relax signature requirements only under the command's documented trust policy.
+- --allow-unsigned: accept unsigned or self-signed content unauthenticated. Without it such content is refused even when no trusted keys are configured, and an embedded signature key is never trusted. On rollback / history undo it additionally permits restoring legacy records that carry no digest/provenance.
 
 ## Query and dependency inspection
 

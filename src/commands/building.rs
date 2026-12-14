@@ -32,6 +32,7 @@ pub(crate) fn cmd_build(
     offline: bool,
     install_after: bool,
     install_force: bool,
+    allow_unsigned: bool,
 ) -> Result<()> {
     // Source builds execute recipe scripts: system tree only, never
     // the per-user recipes cache, and an honest error when absent.
@@ -47,6 +48,7 @@ pub(crate) fn cmd_build(
         timeout,
         use_cache,
         offline,
+        allow_unsigned,
     )?;
     if rebuild_check {
         build::rebuild_check(&rec, &opts)?;
@@ -116,7 +118,12 @@ pub(crate) fn cmd_build(
     let step_no =
         recorder.step_intent_state(name, action, before.as_ref(), Some(&target), &digest)?;
     let file_journal = install::FileJournalId::for_step(recorder.tx(), step_no);
-    let result = install::install_archive_pinned(
+    // This machine just built these bytes from the recipe: they are
+    // trusted as a local build, not by signature. Recording them as
+    // unsigned-bootstrap (the old standalone-policy outcome) both
+    // misstates the provenance and, with bootstrap acceptance gone,
+    // would refuse every build --install on an unseeded root.
+    let result = install::install_archive_verified(
         &archive,
         &ctx.root,
         install::InstallOpts {
@@ -124,9 +131,11 @@ pub(crate) fn cmd_build(
             allow_unsigned: false,
             key: None,
             reason: crate::adapters::db::InstallReason::Explicit,
-            pinned_sha: Some(&digest),
+            pinned_sha: None,
             file_journal,
         },
+        &digest,
+        install::InstallAuth::LocalBuild,
     );
     install::record_install_outcome(
         &mut recorder,
@@ -160,6 +169,7 @@ pub(crate) fn prepare_build(
     timeout: Option<u64>,
     use_cache: bool,
     offline_flag: bool,
+    allow_unsigned: bool,
 ) -> Result<build::BuildOpts> {
     let arch = rec.arch();
     let profile = profile::Profile::load(&ctx.profiles, &arch)?;
@@ -221,7 +231,7 @@ pub(crate) fn prepare_build(
         allow_degraded,
         root: ctx.root.clone(),
         recipes_root: ctx.recipes.clone(),
-        allow_unsigned: false,
+        allow_unsigned,
         profile_flags,
         use_cache,
         offline,
@@ -255,6 +265,7 @@ pub(crate) fn build_one(
         None,
         flags.use_cache,
         flags.offline,
+        flags.allow_unsigned,
     )?;
     Ok(build::build(&it.rec, &opts)
         .with_context(|| format!("[{n}/{total}] build of {id} failed"))?

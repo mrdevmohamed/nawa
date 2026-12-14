@@ -533,7 +533,12 @@ pub(crate) fn installed_map(ctx: &Ctx) -> Result<std::collections::HashMap<Strin
 /// recipe tree; `repo` compares against the binary repository index — the
 /// list `nawa upgrade` would apply, which is what a store's updates page
 /// wants. Exit 0 either way; an empty list is a successful answer.
-pub(crate) fn cmd_outdated(ctx: &Ctx, from: Option<&str>, json_out: bool) -> Result<()> {
+pub(crate) fn cmd_outdated(
+    ctx: &Ctx,
+    from: Option<&str>,
+    json_out: bool,
+    allow_unsigned: bool,
+) -> Result<()> {
     let source = match from {
         None | Some("recipes") => "recipes",
         Some("repo") => "repo",
@@ -543,7 +548,7 @@ pub(crate) fn cmd_outdated(ctx: &Ctx, from: Option<&str>, json_out: bool) -> Res
     // (name, installed version, installed rel, available version, available rel)
     let updates: Vec<(String, String, u32, String, u32)> = if source == "repo" {
         let repo_ref = crate::application::context::resolve_repo(ctx, None)?;
-        crate::upgrade::repo_outdated(&ctx.root, &repo_ref)?
+        crate::upgrade::repo_outdated(&ctx.root, &repo_ref, allow_unsigned)?
             .into_iter()
             .map(|u| {
                 (

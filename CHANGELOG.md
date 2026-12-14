@@ -22,6 +22,32 @@
   of a wall-clock `build_date`. `--use-cache` at `--isolation none` now
   warns that it is ignored instead of silently doing nothing.
 
+## Unreleased — security: embedded keys never trusted, legacy rollback gated
+
+- A self-signed archive or repository index (signed only by the key
+  embedded in its `.sig` file) is no longer accepted as trusted when no
+  trust store is configured, and unsigned archives/indexes are refused
+  without an explicit `--allow-unsigned` even on a fresh root with an
+  empty trust store. With `--allow-unsigned` such content installs
+  unauthenticated and is recorded as unsigned provenance, never as
+  detached-signature provenance. Systems that seed
+  `/etc/nawa/trusted-keys` (Faseela images) are unaffected on the
+  repository path.
+- `nawa rollback` refuses a legacy undo record with no artifact digest
+  (which previously reinstalled the version-named cache archive with
+  `allow_unsigned` hardcoded) unless `--allow-unsigned` is passed;
+  `nawa history undo` likewise refuses an artifact with no provenance
+  record without `--allow-unsigned`. Detached/local-build/unsigned
+  restores now carry their recorded authentication through instead of
+  downgrading provenance, and a retained detached signature is
+  re-verified against the current trust store or the signer pinned in
+  the provenance record — never against its embedded key alone.
+- Recording an install's artifact digest/provenance is now fatal on
+  failure instead of warning-only, so an install can no longer silently
+  demote itself to the unauthenticated legacy rollback path. Bytes first
+  accepted unsigned and later verified properly have their provenance
+  record upgraded.
+
 ## Unreleased — machine API (`--json`) for the Faseela store
 
 - Dry-run plans no longer need write access to the package database:

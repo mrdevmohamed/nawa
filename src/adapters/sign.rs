@@ -9,17 +9,18 @@
 //! * key files hold raw hex: `nawa.sec` = 64 hex chars (32-byte seed),
 //!   `nawa.pub` = 64 hex chars (compressed verifier point)
 //! * trusted public keys live in `<root>/etc/nawa/trusted-keys/*.pub`
-//! * the signature file embeds the signer's public key (informational,
-//!   and used as a fallback integrity pin when no trust is configured)
+//! * the signature file embeds the signer's public key (informational
+//!   only — an embedded key is self-asserted and is NEVER trusted)
 //!
 //! Verification policy (enforced by `verify_for_install`):
 //! 1. signature present + trusted keys configured
 //!    -> must match one of the trusted keys, else refuse
-//! 2. signature present + no trusted keys
-//!    -> verify against the embedded key (integrity pinning) + warn loudly
-//! 3. no signature + trusted keys configured
-//!    -> refuse unless --allow-unsigned
-//! 4. no signature + no trusted keys -> pass with a note (bootstrap mode)
+//! 2. signature present + no trusted keys (self-signed archive)
+//!    -> refuse unless --allow-unsigned; the embedded key never makes
+//!    the archive trusted, so an accepted archive is recorded as
+//!    unsigned, not as detached-signature provenance
+//! 3. no signature -> refuse unless --allow-unsigned, whether or not
+//!    trusted keys are configured (an empty trust store is not consent)
 
 use anyhow::{bail, Context, Result};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
@@ -272,8 +273,10 @@ pub(crate) fn verify_for_install_with_sig(
 
 /// [`verify_for_install_with_sig`] reporting HOW the archive was
 /// authenticated, so the installer can record provenance (roadmap §4.5):
-/// `true` only for a verified detached signature (trusted key or an
-/// explicitly pinned `--key`), `false` for bootstrap-mode acceptance.
+/// `true` only for a signature verified against a trusted key or an
+/// explicitly pinned `--key`; `false` when the archive was accepted
+/// unauthenticated under an explicit `--allow-unsigned` (unsigned, or
+/// self-signed with only its embedded key).
 pub(crate) fn verify_for_install_with_sig_reported(
     archive: &Path,
     sig_path: &Path,
@@ -282,21 +285,24 @@ pub(crate) fn verify_for_install_with_sig_reported(
     allow_unsigned: bool,
 ) -> Result<bool> {
     if !sig_path.exists() {
-        let trusted = trusted_keys(root)?;
-        if !trusted.is_empty() && !allow_unsigned {
+        if !allow_unsigned {
+            let trusted = trusted_keys(root)?;
+            if trusted.is_empty() {
+                bail!(
+                    "{} is unsigned and no trusted keys are configured\n(add the signer's public key with `nawa trust <key.pub>`, produce a signature with `nawa sign`, or pass --allow-unsigned to install it unauthenticated)",
+                    archive.file_name().unwrap_or_default().to_string_lossy()
+                );
+            }
             bail!(
                 "{} is unsigned but {} trusted key(s) are configured\n(produce a signature with `nawa sign` or pass --allow-unsigned)",
                 archive.file_name().unwrap_or_default().to_string_lossy(),
                 trusted.len()
             );
         }
-        if trusted.is_empty() {
-            // bootstrap mode stays permitted, but never silently
-            crate::nawa_note_stderr!(
-                "{} is unsigned and no trusted keys are configured — installing unauthenticated (bootstrap mode)",
-                archive.file_name().unwrap_or_default().to_string_lossy()
-            );
-        }
+        crate::nawa_warn!(
+            "accepting unsigned {} because --allow-unsigned was specified",
+            archive.file_name().unwrap_or_default().to_string_lossy()
+        );
         return Ok(false);
     }
 
@@ -323,13 +329,30 @@ pub(crate) fn verify_for_install_with_sig_reported(
         );
     }
 
-    // no trust configured: pin integrity to the embedded signer key
-    verify(archive, &sf.embedded, &sf.sig)?;
+    // No trust configured: the only key available is the one embedded in
+    // the signature file itself. That key is self-asserted — anyone can
+    // sign anything with a fresh keypair — so it must never authenticate
+    // an install. Treat a self-signed archive exactly like an unsigned
+    // one: refuse without an explicit --allow-unsigned, and when the
+    // operator does opt in, report it as unauthenticated (`false`) so
+    // provenance never claims a detached signature was trusted. The
+    // embedded-key check still runs so a corrupt/tampered signature is
+    // reported as such instead of being silently waved through.
+    verify(archive, &sf.embedded, &sf.sig).context(
+        "signature does not verify against its embedded key (corrupt or tampered archive)",
+    )?;
+    if !allow_unsigned {
+        bail!(
+            "{} is signed only by the key embedded in its signature file, and no trusted keys are configured — a self-signed archive is not trusted\n(add the signer's public key with `nawa trust <key.pub>`, pin it with --key, or pass --allow-unsigned to install it unauthenticated)",
+            archive.file_name().unwrap_or_default().to_string_lossy()
+        );
+    }
     crate::nawa_warn!(
-        "no trusted keys configured — verified against the key embedded in {} only",
+        "accepting self-signed {} unauthenticated because --allow-unsigned was specified (embedded key in {} is not trusted)",
+        archive.file_name().unwrap_or_default().to_string_lossy(),
         sig_path.file_name().unwrap_or_default().to_string_lossy()
     );
-    Ok(true)
+    Ok(false)
 }
 
 /// How the repository index was authenticated. Only TrustedKey is strong
@@ -357,21 +380,23 @@ pub(crate) fn verify_index_bytes(
     let sig_path = sig_path_for(file);
     let trusted = trusted_keys(root)?;
     if !sig_path.exists() {
-        if !trusted.is_empty() && !allow_unsigned {
+        if !allow_unsigned {
+            if trusted.is_empty() {
+                bail!(
+                    "repository index {} is unsigned and no trusted keys are configured\n(add the repository's public key with `nawa trust <key.pub>`, or pass --allow-unsigned to accept it unauthenticated)",
+                    file.display()
+                );
+            }
             bail!(
                 "repository index {} is unsigned but {} trusted key(s) are configured\n(pass --allow-unsigned to override)",
                 file.display(),
                 trusted.len()
             );
         }
-        if !trusted.is_empty() {
-            crate::nawa_warn!(
-                "accepting unsigned repository index {} because --allow-unsigned was specified",
-                file.display()
-            );
-        } else {
-            crate::nawa_warn!("repository index is unsigned ({})", file.display());
-        }
+        crate::nawa_warn!(
+            "accepting unsigned repository index {} because --allow-unsigned was specified",
+            file.display()
+        );
         return Ok(IndexTrust::UnsignedAllowed);
     }
 
@@ -391,9 +416,23 @@ pub(crate) fn verify_index_bytes(
         );
     }
 
-    verify_bytes(bytes, &sf.embedded, &sf.sig)?;
+    // Self-signed index: the embedded key is self-asserted and never
+    // trusted (see verify_for_install). Without an explicit
+    // --allow-unsigned this is refused exactly like an unsigned index;
+    // with it, the index is unauthenticated (EmbeddedKeyOnly is not
+    // trusted and cannot authorize package hashes).
+    verify_bytes(bytes, &sf.embedded, &sf.sig).context(
+        "repository index signature does not verify against its embedded key (corrupt or tampered index)",
+    )?;
+    if !allow_unsigned {
+        bail!(
+            "repository index {} is signed only by the key embedded in its signature file, and no trusted keys are configured — a self-signed index is not trusted\n(add the repository's public key with `nawa trust <key.pub>`, or pass --allow-unsigned to accept it unauthenticated)",
+            file.display()
+        );
+    }
     crate::nawa_warn!(
-        "no trusted keys configured — repository index verified against its embedded key only"
+        "accepting self-signed repository index {} unauthenticated because --allow-unsigned was specified (embedded key is not trusted)",
+        file.display()
     );
     Ok(IndexTrust::EmbeddedKeyOnly)
 }
@@ -430,6 +469,8 @@ pub(crate) fn verify_trusted_index_proof(
 }
 
 /// `nawa verify` standalone: explicit key > trust store > embedded key.
+/// The embedded-key fallback only proves the signature is internally
+/// consistent; it never establishes trust and authorizes no install.
 pub(crate) fn verify_standalone(file: &Path, root: &Path, key: Option<&Path>) -> Result<()> {
     if !file.exists() {
         bail!("file not found: {}", file.display());
@@ -461,8 +502,13 @@ pub(crate) fn verify_standalone(file: &Path, root: &Path, key: Option<&Path>) ->
     }
     if trusted_keys(root)?.is_empty() {
         verify(file, &sf.embedded, &sf.sig)?;
-        crate::nawa_warn!("no trusted keys configured — verified against embedded key");
-        crate::nawa_success!("{}: signature OK (embedded key)", file.display());
+        crate::nawa_warn!(
+            "no trusted keys configured — the embedded key is self-asserted and NOT trusted; this only proves the signature matches the key in the signature file"
+        );
+        crate::nawa_success!(
+            "{}: signature internally consistent (embedded key, untrusted)",
+            file.display()
+        );
         return Ok(());
     }
     bail!("signature does not match any trusted key")
@@ -569,8 +615,17 @@ mod tests {
         let (sec, pub_) = keygen(&base.join("keys")).unwrap();
         let archive = fake_archive(&base, "legit-1.0-1", b"payload-bytes-v1");
 
-        // no trust, no sig -> pass (bootstrap mode)
-        verify_for_install(&archive, &base, None, false).unwrap();
+        // no trust, no sig -> refuse: an empty trust store is not consent;
+        // only an explicit --allow-unsigned accepts it, unauthenticated
+        assert!(verify_for_install(&archive, &base, None, false).is_err());
+        assert!(!verify_for_install_with_sig_reported(
+            &archive,
+            &sig_path_for(&archive),
+            &base,
+            None,
+            true
+        )
+        .unwrap());
 
         // trust configured + unsigned -> refuse, --allow-unsigned passes
         let trusted_pub = trust(&pub_, &base).unwrap();
@@ -610,6 +665,69 @@ mod tests {
         assert!(keygen(&base).is_err());
         let _ = std::fs::remove_dir_all(&base);
     }
+    #[test]
+    fn self_signed_archive_is_rejected_without_a_trust_store() {
+        // Regression (review finding #1): an archive signed by a fresh
+        // keypair whose public key is only embedded in the .sig file used
+        // to verify as trusted when no trust store was configured.
+        let base = tmpdir("self-signed");
+        let (sec, _pub) = keygen(&base.join("attacker-keys")).unwrap();
+        let archive = fake_archive(&base, "evil-1.0-1", b"evil-payload");
+        sign(&archive, &sec).unwrap();
+
+        // no trusted keys + self-signed -> refuse
+        let err = verify_for_install(&archive, &base, None, false).unwrap_err();
+        assert!(format!("{err:#}").contains("self-signed"), "{err:#}");
+
+        // explicit --allow-unsigned accepts it, but NEVER as trusted:
+        // provenance must record it as unauthenticated
+        assert!(!verify_for_install_with_sig_reported(
+            &archive,
+            &sig_path_for(&archive),
+            &base,
+            None,
+            true
+        )
+        .unwrap());
+
+        // pinning the signer's key explicitly is the trusted path
+        let pinned = base.join("attacker-keys").join(PUB_NAME);
+        assert!(verify_for_install_with_sig_reported(
+            &archive,
+            &sig_path_for(&archive),
+            &base,
+            Some(&pinned),
+            false
+        )
+        .unwrap());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn unsigned_and_self_signed_index_rejected_without_trust_store() {
+        let base = tmpdir("index-self-signed");
+        let (sec, _pub) = keygen(&base.join("keys")).unwrap();
+        let index_path = base.join("index.toml");
+        let bytes = b"generated = 10\nexpires = 20\npackage = []\n";
+        std::fs::write(&index_path, bytes).unwrap();
+
+        // unsigned index + empty trust store -> refuse without the flag
+        assert!(verify_index_bytes(bytes, &index_path, &base, false).is_err());
+        assert_eq!(
+            verify_index_bytes(bytes, &index_path, &base, true).unwrap(),
+            IndexTrust::UnsignedAllowed
+        );
+
+        // self-signed index + empty trust store -> refuse without the
+        // flag; with it, still never trusted
+        sign(&index_path, &sec).unwrap();
+        assert!(verify_index_bytes(bytes, &index_path, &base, false).is_err());
+        let trust = verify_index_bytes(bytes, &index_path, &base, true).unwrap();
+        assert_eq!(trust, IndexTrust::EmbeddedKeyOnly);
+        assert!(!trust.is_trusted());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn index_verification_uses_the_exact_supplied_bytes() {
         let base = tmpdir("index-bytes");

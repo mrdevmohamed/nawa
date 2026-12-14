@@ -116,6 +116,10 @@ pub(crate) enum Cmd {
         /// succeeds (replaces the manual find-the-archive + install dance)
         #[arg(long)]
         install: bool,
+        /// Accept unsigned or self-signed dependency archives when
+        /// assembling a closure build root, unauthenticated
+        #[arg(long)]
+        allow_unsigned: bool,
         /// With --install: overwrite files owned by other packages
         #[arg(long, requires = "install")]
         force: bool,
@@ -152,6 +156,10 @@ pub(crate) enum Cmd {
         /// machine-readable output: one JSON document on stdout
         #[arg(long)]
         json: bool,
+        /// With --from repo: accept an unsigned or self-signed index
+        /// unauthenticated
+        #[arg(long)]
+        allow_unsigned: bool,
     },
 
     /// Update installed packages whose local recipes are newer; defaults to building
@@ -354,7 +362,8 @@ pub(crate) enum Cmd {
         /// Accept an expired repository index
         #[arg(long)]
         force: bool,
-        /// Accept an unsigned index (only when no trusted keys are configured)
+        /// Accept an unsigned or self-signed index unauthenticated
+        /// (refused without this, even with no trusted keys configured)
         #[arg(long)]
         allow_unsigned: bool,
     },
@@ -377,7 +386,8 @@ pub(crate) enum Cmd {
     /// Verify a signature on a package archive or index
     Verify {
         file: PathBuf,
-        /// Verify against this public key (default: trust store, then embedded key)
+        /// Verify against this public key (default: trust store; the key
+        /// embedded in the signature file is never trusted)
         #[arg(long)]
         key: Option<PathBuf>,
     },
@@ -402,7 +412,8 @@ pub(crate) enum Cmd {
         /// Overwrite files owned by other packages
         #[arg(long)]
         force: bool,
-        /// Accept unsigned archives when trust keys exist
+        /// Accept unsigned or self-signed archives/index unauthenticated
+        /// (refused without this, even with no trusted keys configured)
         #[arg(long)]
         allow_unsigned: bool,
         /// do not ask for confirmation (non-interactive runs REQUIRE this)
@@ -422,6 +433,10 @@ pub(crate) enum Cmd {
         /// Do not ask for confirmation (non-interactive runs REQUIRE this)
         #[arg(short = 'y', long)]
         yes: bool,
+        /// Accept a legacy undo record with no artifact digest/provenance,
+        /// reinstalling the cached archive unauthenticated
+        #[arg(long)]
+        allow_unsigned: bool,
     },
 
     /// List configured repositories and their state (no downloads)
@@ -433,7 +448,8 @@ pub(crate) enum Cmd {
 
     /// Refresh repository metadata caches (signature + freshness checked)
     Makecache {
-        /// accept unsigned indexes when no trusted keys exist
+        /// accept unsigned or self-signed indexes unauthenticated
+        /// (refused without this, even with no trusted keys configured)
         #[arg(long)]
         allow_unsigned: bool,
         /// accept an expired repository index
@@ -467,6 +483,10 @@ pub(crate) enum Cmd {
         /// Continue when the host kernel refuses an isolation feature
         #[arg(long)]
         allow_degraded: bool,
+        /// Accept unsigned or self-signed dependency archives when
+        /// assembling a closure build root, unauthenticated
+        #[arg(long)]
+        allow_unsigned: bool,
     },
 
     /// Inspect and check recipes (local files only, no network)
@@ -631,7 +651,9 @@ pub(crate) struct PlanFlags {
     /// Overwrite files owned by other packages
     #[arg(long)]
     pub(crate) force: bool,
-    /// Accept packages without a signature (rejected when trust keys exist)
+    /// Accept unsigned or self-signed packages unauthenticated (refused
+    /// without this, even when no trusted keys are configured; an
+    /// embedded signature key is never trusted)
     #[arg(long)]
     pub(crate) allow_unsigned: bool,
     /// Do not ask for confirmation (non-interactive runs REQUIRE this)
@@ -892,6 +914,10 @@ pub(crate) enum HistoryCmd {
         /// do not ask for confirmation (non-interactive runs REQUIRE this)
         #[arg(short = 'y', long)]
         yes: bool,
+        /// Accept restoring an artifact with no provenance record,
+        /// unauthenticated
+        #[arg(long)]
+        allow_unsigned: bool,
     },
 }
 
@@ -1111,6 +1137,14 @@ mod tests {
             Cmd::Rollback {
                 dry_run: true,
                 yes: true,
+                allow_unsigned: false,
+                ..
+            }
+        ));
+        assert!(matches!(
+            parse_cmd(&["rollback", "curl", "--allow-unsigned"]),
+            Cmd::Rollback {
+                allow_unsigned: true,
                 ..
             }
         ));

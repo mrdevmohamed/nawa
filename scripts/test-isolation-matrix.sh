@@ -39,6 +39,10 @@ die() { printf '\033[31mFAIL\033[0m %s\n' "$*" >&2; exit 1; }
 
 degraded=()
 [[ ${NAWA_ALLOW_DEGRADED:-0} == 1 ]] && degraded=(--allow-degraded)
+# closure dependency archives are unsigned local builds; assembling the
+# closure build root from them needs the explicit opt-in
+unsigned=()
+[[ $level == closure ]] && unsigned=(--allow-unsigned)
 
 rm -rf "$WORK"
 mkdir -p "$WORK"/recipes/{base-devel,deptool,probe,netprobe}
@@ -164,7 +168,7 @@ fi
   fi
   # -v: the level checks below grep the build sections' own output
   # (bash=/deptool-lib=), which quiet builds only write to the log
-  nawa build probe --isolation "$level" "${degraded[@]}" -v
+  nawa build probe --isolation "$level" "${degraded[@]}" "${unsigned[@]}" -v
 ) > "$WORK/probe.log" 2>&1 \
   || { cat "$WORK/probe.log"; die "nawa build probe --isolation $level failed"; }
 cat "$WORK/probe.log"
@@ -179,7 +183,7 @@ if [[ $level == closure ]]; then
   grep -q 'GCCC-PRESENT-IN-CLOSURE' "$WORK/probe.log"     && die "closure: the host toolchain leaked into the build"
   ok "closure: only the dependency closure is visible (no host gcc)"
   [[ -d $WORK/target-root/var/cache/nawa ]] || die "default layer cache was not created"
-  (umask 0002; nawa install "$WORK/build/out/probe-1.0-1.nawa.tar.zst")
+  (umask 0002; nawa install --allow-unsigned "$WORK/build/out/probe-1.0-1.nawa.tar.zst")
   [[ -f $WORK/target-root/usr/bin/probe ]] || die "probe was not installed"
   ok "first install after a closure build under umask 0002"
 fi
@@ -189,7 +193,7 @@ if [[ $level == sandbox || $level == closure ]]; then
   # (closure needs base-devel in the closure, which is already built above)
   # -v: the network-blocked verdict is the section's own echo, which
   # quiet builds only write to the log
-  nawa build netprobe --isolation "$level" "${degraded[@]}" -v > "$WORK/netprobe.log" 2>&1 \
+  nawa build netprobe --isolation "$level" "${degraded[@]}" "${unsigned[@]}" -v > "$WORK/netprobe.log" 2>&1 \
     || { cat "$WORK/netprobe.log"; die "$level: network is reachable from inside the build"; }
   grep -q 'network-blocked' "$WORK/netprobe.log" \
     || die "$level: netprobe did not report network-blocked"
@@ -200,7 +204,7 @@ fi
 if [[ $level != none ]]; then
   # same builddir as above: the closure level needs the dependency archives
   # in <builddir>/out, and rebuild-check builds its two copies below it
-  nawa build probe --isolation "$level" "${degraded[@]}" --rebuild-check \
+  nawa build probe --isolation "$level" "${degraded[@]}" "${unsigned[@]}" --rebuild-check \
     > "$WORK/rebuild.log" 2>&1 \
     || { cat "$WORK/rebuild.log"; die "$level: --rebuild-check failed"; }
   grep -q 'rebuild-check: OK' "$WORK/rebuild.log" \

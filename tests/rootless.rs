@@ -141,6 +141,8 @@ fn run_full_closure_dance(d: &Path, runner: &mut dyn FnMut(&mut Command) -> Outp
             // restricted containers (no fresh /proc) need this; a full host
             // ignores it
             "--allow-degraded",
+            // dependency archives are unsigned local builds
+            "--allow-unsigned",
         ]);
     let o = runner(&mut c);
     if !o.status.success()
