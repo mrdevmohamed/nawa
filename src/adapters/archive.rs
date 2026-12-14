@@ -669,7 +669,7 @@ mod tests {
             b.into_inner().unwrap().finish().unwrap();
         }
         let out = base.join("out");
-        let err = extract(&a, &out).unwrap_err();
+        let err = extract(&a, &out).err().expect("hard link must be rejected");
         assert!(format!("{err:#}").contains("hard-link"), "{err:#}");
         assert!(!out.join("evil").exists());
         let _ = std::fs::remove_dir_all(&base);
