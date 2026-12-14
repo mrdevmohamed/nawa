@@ -195,16 +195,17 @@ pub(crate) fn build(rec: &Recipe, opts: &BuildOpts) -> Result<BuildResult> {
     } else {
         None
     };
-    run_sections(
+    SectionRunner {
         rec,
         opts,
-        &ctx,
-        &srcdir,
-        &work,
-        &env_vars,
+        ctx: &ctx,
+        srcdir: &srcdir,
+        work: &work,
+        env_vars: &env_vars,
         env_prefix,
-        sandbox_cfg.as_ref(),
-    )?;
+        sandbox_cfg: sandbox_cfg.as_ref(),
+    }
+    .run_all()?;
 
     // ---- slim: cleanup, split off -doc/-lang, strip ----------------------
     let slim_report = if opts.slim {
@@ -560,7 +561,7 @@ mod stage;
 
 pub(crate) use cache::{build_id_for, buildid_sidecar, cache_id_for, try_cache_hit};
 pub(crate) use sandbox::prepare_sandbox;
-pub(crate) use sections::{diff_archives, run_sections};
+pub(crate) use sections::{diff_archives, SectionRunner};
 use stage::StagedSource;
 
 #[cfg(test)]
