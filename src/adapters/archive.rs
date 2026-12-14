@@ -566,7 +566,16 @@ mod tests {
             post_remove: String::new(),
         };
         let a = base.join("t.nawa.tar.zst");
-        create_with_hooks(&st, "pkgname = t", Some(&hooks), &a).unwrap();
+        create_normalized(
+            &st,
+            "pkgname = t",
+            Some(&hooks),
+            &a,
+            &Normalize {
+                source_date_epoch: 1,
+            },
+        )
+        .unwrap();
         let got = read_hooks(&a).unwrap();
         assert_eq!(got.post_install, "echo \"hi\"\nexit 0");
         assert_eq!(got.pre_remove, "true");
