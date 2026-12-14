@@ -481,4 +481,94 @@ mod tests {
             ["nawa-foo", "glibc2", "libglibc"]
         );
     }
+
+    #[test]
+    fn protected_closure_edge_cases() {
+        // versioned requirements still enter the closure by name, and a
+        // protected package required by the other protected package is
+        // not itself a closure entry
+        let have = installed(vec![
+            pkg("nawa", false, &["glibc", "libnawa>=2-1"]),
+            pkg("glibc", false, &["linux-api-headers"]),
+            pkg("libnawa", true, &["libbase"]),
+            pkg("libbase", true, &[]),
+            pkg("linux-api-headers", true, &[]),
+            pkg("app", false, &["libapp"]),
+            pkg("libapp", true, &[]),
+        ]);
+        let closure = protected_dependency_closure(&have);
+        assert_eq!(closure.get("libnawa").map(String::as_str), Some("nawa"));
+        assert_eq!(closure.get("libbase").map(String::as_str), Some("nawa"));
+        assert_eq!(
+            closure.get("linux-api-headers").map(String::as_str),
+            Some("glibc")
+        );
+        assert!(!closure.contains_key("nawa"));
+        assert!(!closure.contains_key("glibc"));
+        // a dependency of an ordinary package is not protected by association
+        assert!(!closure.contains_key("libapp"));
+        assert_eq!(closure.len(), 3);
+    }
+
+    #[test]
+    fn protected_closure_skips_uninstalled_and_unparseable_edges() {
+        // a protected package that is not installed protects nothing,
+        // and requirements naming absent packages add no entries
+        let have = installed(vec![
+            pkg("glibc", false, &["ghost", "lib>>1-1"]),
+            pkg("libcore", true, &[]),
+        ]);
+        assert!(protected_dependency_closure(&have).is_empty());
+        assert!(protected_dependency_closure(&[]).is_empty());
+        // so libcore stays removable while no protected package needs it
+        assert_eq!(removal_refusal(&["libcore".to_string()], &have), None);
+    }
+
+    #[test]
+    fn protected_closure_terminates_on_cycles_and_shared_deps() {
+        // a dependency cycle under a protected package must not loop,
+        // and a dep shared by both protected packages is attributed to
+        // the first root that reaches it (nawa before glibc)
+        let have = installed(vec![
+            pkg("nawa", false, &["liba", "shared"]),
+            pkg("glibc", false, &["shared"]),
+            pkg("liba", true, &["libb"]),
+            pkg("libb", true, &["liba", "nawa"]),
+            pkg("shared", true, &[]),
+        ]);
+        let closure = protected_dependency_closure(&have);
+        assert_eq!(closure.get("liba").map(String::as_str), Some("nawa"));
+        assert_eq!(closure.get("libb").map(String::as_str), Some("nawa"));
+        assert_eq!(closure.get("shared").map(String::as_str), Some("nawa"));
+        assert_eq!(closure.len(), 3);
+    }
+
+    #[test]
+    fn removal_refusal_edge_cases() {
+        let have = installed(vec![
+            pkg("nawa", false, &["libnawa"]),
+            pkg("libnawa", true, &[]),
+            pkg("app", false, &[]),
+        ]);
+        let refuse = |targets: &[&str]| {
+            removal_refusal(
+                &targets.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+                &have,
+            )
+        };
+        // empty and ordinary-only target sets are allowed
+        assert_eq!(refuse(&[]), None);
+        assert_eq!(refuse(&["app", "app"]), None);
+        // an unknown name is not this function's problem
+        assert_eq!(refuse(&["ghost"]), None);
+        // similarly named packages inherit no protection
+        assert_eq!(refuse(&["nawa-foo", "glibc2"]), None);
+        // a protected target is refused even when it is not installed:
+        // the name alone is enough, metadata must not matter
+        assert!(removal_refusal(&["glibc".to_string()], &[]).is_some());
+        // a protected target anywhere wins over an ordinary one, and a
+        // protected dependency refuses the whole set too
+        assert!(refuse(&["app", "libnawa"]).is_some());
+        assert!(refuse(&["libnawa", "app"]).is_some());
+    }
 }
