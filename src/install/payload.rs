@@ -114,10 +114,6 @@ pub(crate) fn install_archive_payload(
         validate_file_conflicts(&tmp, root, &name, &staged_files, &owners, &db)?;
     }
 
-    // ---- remember the previous version for rollback -------------------------
-    if let Some(prev) = &old {
-        save_undo(&db, root, prev)?;
-    }
     let old_hashes = match &old {
         Some(e) => db.hashes(&e.name)?,
         None => std::collections::HashMap::new(),
@@ -131,9 +127,11 @@ pub(crate) fn install_archive_payload(
         cache_detached_signature,
     )?;
     // ---- publish the verified bytes as a content-addressed object and keep
-    // the authentication provenance (roadmap §4.4/§4.5). Failures here only
-    // cost the history/undo evidence, not the install itself — but a digest
-    // mismatch is always fatal (the bytes are NOT what the policy verified).
+    // the authentication provenance (roadmap §4.4/§4.5). A failure here
+    // FAILS the install, before any file moves: installing without a
+    // recorded digest/provenance would silently demote this version to
+    // the legacy rollback path, which reinstalls cached bytes with no
+    // authentication evidence (review finding #5).
     let object_digest = record_artifact(
         root,
         archive_path,
@@ -145,7 +143,12 @@ pub(crate) fn install_archive_payload(
             rel,
             arch: &arch,
         },
-    );
+    )?;
+
+    // ---- remember the previous version for rollback -------------------------
+    if let Some(prev) = &old {
+        save_undo(&db, root, prev)?;
+    }
     if is_upgrade {
         crate::nawa_verbose!(
             "upgrading {} {} -> {}-{}-{}",
@@ -210,7 +213,7 @@ pub(crate) fn install_archive_payload(
         run,
         install_date: now,
         size,
-        artifact_sha256: object_digest.clone().unwrap_or_default(),
+        artifact_sha256: object_digest,
     };
     let hooks = match archive::read_hooks(archive_path) {
         Ok(h) => h,
@@ -390,92 +393,102 @@ fn validate_file_conflicts(
 }
 
 /// Publish the verified archive as a content-addressed object and record its
-/// authentication provenance (roadmap §4.4/§4.5). Failures here only cost
-/// the history/undo evidence, not the install itself.
+/// authentication provenance (roadmap §4.4/§4.5). Every failure is fatal to
+/// the install: a version installed without its digest and provenance
+/// recorded could later only be restored through the legacy cache path,
+/// which has no authentication evidence to re-verify.
 fn record_artifact(
     root: &Path,
     archive_path: &Path,
     cache_name_source: &Path,
     auth: &InstallAuth,
     id: &PackageIdentity<'_>,
-) -> Option<String> {
+) -> Result<String> {
     let (name, version, rel, arch) = (id.name, id.version, id.rel, id.arch);
-    match artifact::store_verified_copy(root, archive_path, None) {
-        Ok((_, digest)) => {
-            let size = std::fs::metadata(archive_path)
-                .map(|m| m.len())
-                .unwrap_or(0);
-            let mut prov = artifact::Provenance::new(auth.kind(), &digest, size);
-            prov.package = Some(artifact::PackageIdentity {
-                name: name.to_string(),
-                version: version.to_string(),
-                rel,
-                arch: arch.to_string(),
-            });
-            match auth {
-                InstallAuth::SignedIndex {
-                    index_bytes,
-                    index_signature,
-                    signer_public,
-                    repo_id,
-                } => {
-                    if let Err(e) = artifact::save_provenance(root, &prov) {
-                        crate::nawa_warn_chain!(e.context("could not record artifact provenance"));
-                    } else if let (Some(idx), Some(key)) = (index_bytes, signer_public) {
-                        if let Err(e) = artifact::retain_repository_proof(
-                            root,
-                            &digest,
-                            idx,
-                            index_signature.as_deref(),
-                            key,
-                            repo_id.as_deref().unwrap_or("repository"),
-                            true,
-                        ) {
-                            crate::nawa_warn_chain!(e.context("could not retain repository proof"));
-                        }
-                    }
-                }
-                InstallAuth::Detached { trusted: true } => {
-                    if let Err(e) = artifact::save_provenance(root, &prov) {
-                        crate::nawa_warn_chain!(e.context("could not record artifact provenance"));
-                    } else {
-                        // retain the detached signature that verified these
-                        // bytes, so a later rollback can re-verify it
-                        let sig = sign::sig_path_for(cache_name_source);
-                        if sig.is_file() {
-                            let fingerprint = sign::read_sig_file(&sig)
-                                .ok()
-                                .map(|sf| artifact::key_fingerprint(&sf.embedded.to_bytes()))
-                                .unwrap_or_default();
-                            if let Err(e) = artifact::retain_detached_signature(
-                                root,
-                                &digest,
-                                &sig,
-                                &fingerprint,
-                                true,
-                            ) {
-                                crate::nawa_warn_chain!(
-                                    e.context("could not retain detached signature")
-                                );
-                            }
-                        }
-                    }
-                }
-                _ => {
-                    if let Err(e) = artifact::save_provenance(root, &prov) {
-                        crate::nawa_warn_chain!(e.context("could not record artifact provenance"));
-                    }
-                }
-            }
-            Some(digest)
-        }
-        Err(e) => {
-            crate::nawa_warn_chain!(
-                e.context("could not store the archive as a content-addressed object")
+    let (_, digest) = artifact::store_verified_copy(root, archive_path, None)
+        .context("could not store the archive as a content-addressed object")?;
+    let size = std::fs::metadata(archive_path)
+        .map(|m| m.len())
+        .with_context(|| format!("stat {}", archive_path.display()))?;
+    let mut prov = artifact::Provenance::new(auth.kind(), &digest, size);
+    prov.package = Some(artifact::PackageIdentity {
+        name: name.to_string(),
+        version: version.to_string(),
+        rel,
+        arch: arch.to_string(),
+    });
+
+    // The same bytes may already carry a provenance record from an earlier
+    // install. A record under a different strong authentication kind is
+    // kept as-is (its retained proof governs rollback; never downgrade or
+    // rewrite it). An unsigned record is upgraded by save_provenance when
+    // these bytes have now been verified properly.
+    if let Some(existing) = artifact::load_provenance(root, &digest)
+        .context("could not read existing artifact provenance")?
+    {
+        if existing.archive_size != size {
+            bail!(
+                "provenance record for {digest} records size {} but the archive is {size} bytes — refusing to install against a corrupt provenance record",
+                existing.archive_size
             );
-            None
+        }
+        if existing.authentication != prov.authentication
+            && existing.authentication
+                != artifact::Authentication::UnsignedBootstrap.as_str()
+        {
+            return Ok(digest);
         }
     }
+
+    artifact::save_provenance(root, &prov)
+        .context("could not record artifact provenance — refusing to install without it")?;
+    match auth {
+        InstallAuth::SignedIndex {
+            index_bytes,
+            index_signature,
+            signer_public,
+            repo_id,
+        } => {
+            if let (Some(idx), Some(key)) = (index_bytes, signer_public) {
+                artifact::retain_repository_proof(
+                    root,
+                    &digest,
+                    idx,
+                    index_signature.as_deref(),
+                    key,
+                    repo_id.as_deref().unwrap_or("repository"),
+                    true,
+                )
+                .context("could not retain repository proof")?;
+            }
+        }
+        InstallAuth::Detached { trusted: true } => {
+            // retain the detached signature that verified these bytes, so
+            // a later rollback can re-verify it
+            let sig = sign::sig_path_for(cache_name_source);
+            if sig.is_file() {
+                let fingerprint = sign::read_sig_file(&sig)
+                    .map(|sf| artifact::key_fingerprint(&sf.embedded.to_bytes()))
+                    .context("could not parse the verified detached signature")?;
+                artifact::retain_detached_signature(root, &digest, &sig, &fingerprint, true)
+                    .context("could not retain detached signature")?;
+            } else if artifact::load_provenance(root, &digest)?
+                .and_then(|p| p.signature)
+                .is_none()
+            {
+                // A restore through retained proof already has the
+                // signature bundle on disk; anything else claiming
+                // detached authentication without a signature to retain
+                // must not be recorded as proven.
+                bail!(
+                    "detached signature {} is missing — refusing to record detached-signature provenance without the signature",
+                    sig.display()
+                );
+            }
+        }
+        _ => {}
+    }
+    Ok(digest)
 }
 
 /// Move the files a previous version owned and the new one dropped into the

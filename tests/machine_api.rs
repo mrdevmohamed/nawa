@@ -290,7 +290,7 @@ fn outdated_and_selectable_upgrade_json() {
         .current_dir(&d)
         .args(["--recipes", d.join("recipes").to_str().unwrap()])
         .args(["--root", d.join("root").to_str().unwrap()])
-        .args(["outdated", "--from", "repo", "--json"])
+        .args(["outdated", "--from", "repo", "--json", "--allow-unsigned"])
         .output()
         .unwrap();
     let v = ok_doc(&o);
@@ -304,7 +304,15 @@ fn outdated_and_selectable_upgrade_json() {
     // selectable upgrade: dry-run plan names only "one"
     let o = nawa(
         &d,
-        &["upgrade", "--repo", &repo_arg, "--dry-run", "--json", "one"],
+        &[
+            "upgrade",
+            "--repo",
+            &repo_arg,
+            "--dry-run",
+            "--json",
+            "--allow-unsigned",
+            "one",
+        ],
     );
     let v = ok_doc(&o);
     assert_eq!(v["command"], "upgrade");
@@ -317,7 +325,10 @@ fn outdated_and_selectable_upgrade_json() {
     assert_eq!(v["blocked"], false);
 
     // apply only "one"; "two" stays at 1.0
-    let o = nawa(&d, &["upgrade", "--repo", &repo_arg, "--yes", "one"]);
+    let o = nawa(
+        &d,
+        &["upgrade", "--repo", &repo_arg, "--yes", "--allow-unsigned", "one"],
+    );
     assert!(
         o.status.success(),
         "upgrade:\n{}\n{}",
@@ -338,6 +349,16 @@ fn outdated_and_selectable_upgrade_json() {
     );
 
     // naming a package that is not installed is an error
-    let o = nawa(&d, &["upgrade", "--repo", &repo_arg, "--dry-run", "ghost"]);
+    let o = nawa(
+        &d,
+        &[
+            "upgrade",
+            "--repo",
+            &repo_arg,
+            "--dry-run",
+            "--allow-unsigned",
+            "ghost",
+        ],
+    );
     assert_eq!(o.status.code(), Some(1));
 }

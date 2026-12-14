@@ -588,7 +588,8 @@ pub(crate) struct BuildOpts {
     pub root: PathBuf,
     /// Recipes root (closure resolution).
     pub recipes_root: PathBuf,
-    /// Accept unsigned dependency archives when trust keys exist.
+    /// Accept unsigned/self-signed dependency archives (closure assembly)
+    /// unauthenticated; without it they are refused, trust store or not.
     pub allow_unsigned: bool,
     /// Effective profile flags, for the build id.
     pub profile_flags: String,

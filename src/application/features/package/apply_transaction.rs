@@ -69,6 +69,10 @@ struct InstallRequest<'a> {
     /// The index was authenticated by a trusted key and replaces the
     /// per-archive detached signature (schema v2).
     signed_index: bool,
+    /// This machine built the archive from its recipe just now: trusted
+    /// as a local build, not by signature (and never recorded as
+    /// unsigned-bootstrap).
+    local_build: bool,
     /// Where this archive comes from, for the history record.
     source: &'a str,
 }
@@ -166,11 +170,12 @@ pub(crate) fn apply_transaction(
                     .get(*index)
                     .context("installation plan is inconsistent: recipe source missing from plan — please report this as a bug")?;
                 let id = it.rec.id();
-                let (archive, index_sha256, signed_index) =
+                let (archive, index_sha256, signed_index, local_build) =
                     acquire(ctx, it, request, sourcing, source_choice, ui, n, total)?;
-                let source = match source_choice {
-                    Source::Repo(_) => "repository",
-                    Source::Build => "local-build",
+                let source = if local_build {
+                    "local-build"
+                } else {
+                    "repository"
                 };
                 install_one(
                     ctx,
@@ -185,6 +190,7 @@ pub(crate) fn apply_transaction(
                         allow_unsigned: request.allow_unsigned,
                         index_sha256: index_sha256.as_deref(),
                         signed_index,
+                        local_build,
                         source,
                     },
                     sourcing.open.as_ref(),
@@ -228,6 +234,7 @@ pub(crate) fn apply_transaction(
                         allow_unsigned: request.allow_unsigned,
                         index_sha256: Some(re.sha256.as_str()),
                         signed_index,
+                        local_build: false,
                         source: "repository",
                     },
                     sourcing.open.as_ref(),
@@ -278,10 +285,10 @@ fn acquire(
     ui: &UserInteraction,
     n: usize,
     total: usize,
-) -> Result<(PathBuf, Option<String>, bool)> {
+) -> Result<(PathBuf, Option<String>, bool, bool)> {
     let id = it.rec.id();
     let acquired = match source {
-        Source::Build => ((request.build)(ctx, it, n, total)?, None, false),
+        Source::Build => ((request.build)(ctx, it, n, total)?, None, false, true),
         Source::Repo(re) => {
             (ui.info)(&format!("[{n}/{total}] fetching {id} from the repository"));
             let open = sourcing
@@ -293,6 +300,7 @@ fn acquire(
                     a,
                     Some(re.sha256.clone()),
                     open.archive_auth == upgrade::ArchiveAuth::SignedIndexSha256,
+                    false,
                 ),
                 // strict repo mode never builds behind the user's back
                 Err(e) if sourcing.mode == InstallMode::Repo => {
@@ -304,7 +312,7 @@ fn acquire(
                     (ui.warn)(&format!(
                         "cannot use the repository copy of {id} ({e:#}) — building from source"
                     ));
-                    ((request.build)(ctx, it, n, total)?, None, false)
+                    ((request.build)(ctx, it, n, total)?, None, false, true)
                 }
             }
         }
@@ -381,7 +389,8 @@ fn install_one(
         }
         // Authenticate the replacement archive before removing anything. The
         // installer still snapshots/rechecks the same pinned bytes afterwards.
-        if !details.signed_index {
+        // A local build needs no signature check: this machine built it.
+        if !details.signed_index && !details.local_build {
             crate::adapters::sign::verify_for_install(
                 archive,
                 &ctx.root,
@@ -530,7 +539,23 @@ fn install_one(
         &target.artifact_sha256,
     )?;
     let file_journal = install::FileJournalId::for_step(recorder.tx(), step_no);
-    let installed = match details.index_sha256 {
+    let installed = if details.local_build {
+        install::install_archive_verified(
+            archive,
+            &ctx.root,
+            install::InstallOpts {
+                force: details.force,
+                allow_unsigned: false,
+                key: None,
+                reason: effective_reason,
+                pinned_sha: None,
+                file_journal,
+            },
+            &target.artifact_sha256,
+            install::InstallAuth::LocalBuild,
+        )
+    } else {
+        match details.index_sha256 {
         Some(expected) if details.signed_index => {
             let metadata = open_repo.and_then(|open| open.metadata_for(&package));
             let proof = open_repo.map(|open| install::IndexProof {
@@ -568,6 +593,7 @@ fn install_one(
                 file_journal,
             };
             install::install_archive_pinned(archive, &ctx.root, opts)
+        }
         }
     };
     install::record_install_outcome(
@@ -1041,6 +1067,7 @@ mod tests {
                 allow_unsigned: false,
                 index_sha256: None,
                 signed_index: false,
+                local_build: true,
                 source: "local-build",
             },
             None,
@@ -1097,6 +1124,7 @@ mod tests {
                 allow_unsigned: false,
                 index_sha256: None,
                 signed_index: false,
+                local_build: true,
                 source: "local-build",
             },
             None,

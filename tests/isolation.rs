@@ -503,7 +503,13 @@ echo x > %{pkgdir}/usr/bin/probe
 "#,
     );
 
-    let o = build(&d, &[], &["--isolation", "closure", "--allow-degraded"]);
+    // dependency archives are unsigned local builds: closure assembly
+    // needs the explicit --allow-unsigned opt-in
+    let o = build(
+        &d,
+        &[],
+        &["--isolation", "closure", "--allow-degraded", "--allow-unsigned"],
+    );
     if !o.status.success()
         && String::from_utf8_lossy(&o.stderr).contains("cannot create a user namespace")
     {
@@ -605,6 +611,7 @@ echo x > %{pkgdir}/usr/bin/probe
             "--isolation",
             "closure",
             "--allow-degraded",
+            "--allow-unsigned",
         ]);
     let o = c.output().unwrap();
     if !o.status.success()
@@ -663,6 +670,7 @@ echo x > %{pkgdir}/usr/bin/probe
                 "--isolation",
                 "closure",
                 "--allow-degraded",
+                "--allow-unsigned",
             ])
             .output()
             .unwrap();

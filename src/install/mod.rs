@@ -29,10 +29,12 @@ use std::path::PathBuf;
 /// the provenance record written next to the content-addressed object.
 #[derive(Debug, Clone, Default)]
 pub(crate) enum InstallAuth {
-    /// Standalone archive path: detached signature (or bootstrap mode when no
-    /// signature exists and the trust policy allowed it in).
+    /// Standalone archive path: detached signature, or unauthenticated
+    /// acceptance under an explicit --allow-unsigned.
     Detached {
-        /// true when a signature verified against a trusted/pinned key
+        /// true only when a signature verified against a trusted or
+        /// explicitly pinned key; a self-signed archive (embedded key
+        /// only) is always `false`
         trusted: bool,
     },
     /// Trusted v2/v3 repository index authenticated the archive digest. The
@@ -67,7 +69,8 @@ impl InstallAuth {
 /// Install a `.nawa.tar.zst` archive into `root`.
 ///
 /// * `force`            — overwrite files owned by other packages
-/// * `allow_unsigned`   — accept unsigned archives when trust keys exist
+/// * `allow_unsigned`   — accept unsigned/self-signed archives unauthenticated
+///                        (without it they are refused, trust store or not)
 /// * `key`              — verify signature against this pubkey instead of the trust store
 /// * `reason`           — "explicit" | "dependency" | "keep" (preserve old reason)
 pub(crate) fn install_archive(
@@ -144,13 +147,11 @@ pub(crate) fn install_archive_pinned(
         key,
         allow_unsigned,
     )?;
-    // Only a signature that exists AND verified carries provenance;
-    // bootstrap-mode acceptance (no sidecar at all) does not.
-    let auth = if sig.exists() && verified {
-        InstallAuth::Detached { trusted: true }
-    } else {
-        InstallAuth::Detached { trusted: false }
-    };
+    // `verified` is true only for a signature checked against a trusted
+    // or explicitly pinned key; unsigned and self-signed archives
+    // accepted under --allow-unsigned report false and are recorded as
+    // unauthenticated, never as detached-signature provenance.
+    let auth = InstallAuth::Detached { trusted: verified };
     install_archive_payload(
         snapshot.path(),
         archive_path,
@@ -158,6 +159,43 @@ pub(crate) fn install_archive_pinned(
         force,
         reason,
         true,
+        auth,
+        file_journal,
+    )
+}
+
+/// Install exact bytes the caller has ALREADY authenticated against a
+/// recorded digest — rollback/undo restoring a content-addressed object
+/// whose retained proof (or recorded provenance) was re-verified before
+/// this call. The snapshot is pinned to `digest`, and `auth` is the
+/// authentication that proof established, so provenance is preserved
+/// instead of being downgraded by re-running the standalone-archive
+/// policy against an object that has no adjacent signature sidecar
+/// (which previously forced these paths to pass `allow_unsigned: true`).
+/// Callers must not use this for bytes whose only claim is a cache
+/// filename: that is the legacy path, gated on an explicit flag.
+pub(crate) fn install_archive_verified(
+    archive_path: &Path,
+    root: &Path,
+    opts: InstallOpts<'_>,
+    digest: &str,
+    auth: InstallAuth,
+) -> Result<Entry> {
+    let InstallOpts {
+        force,
+        reason,
+        file_journal,
+        ..
+    } = opts;
+    let snapshot_dir = root.join(".nawa");
+    let snapshot = crate::fetch::snapshot_file(archive_path, Some(digest), &snapshot_dir)?;
+    install_archive_payload(
+        snapshot.path(),
+        archive_path,
+        root,
+        force,
+        reason,
+        false,
         auth,
         file_journal,
     )
@@ -306,8 +344,8 @@ pub(crate) use hooks::{exists_in_root, hook_needs_retry, resolve_in_root, retry_
 pub(crate) use journal::FileJournalId;
 pub(crate) use payload::install_archive_payload;
 pub(crate) use rollback::{
-    remove_package_with_linked, rollback, verify_retained_detached_proof,
-    verify_retained_index_proof,
+    remove_package_with_linked, rollback, rollback_with_allow_unsigned,
+    verify_retained_detached_proof, verify_retained_index_proof,
 };
 pub(crate) use step::{record_install_outcome, record_remove_outcome};
 
@@ -354,7 +392,7 @@ mod tests {
                 &package,
                 &root,
                 false,
-                false,
+                true,
                 None,
                 crate::adapters::db::InstallReason::Explicit,
             )
@@ -1997,8 +2035,10 @@ mod tests {
         )
         .unwrap();
 
-        // A legacy root has no artifact digest; rollback must fall back to the
-        // named cache archive (and its established unsigned checks).
+        // A legacy root has no artifact digest; the only restore source is
+        // the named cache archive, whose bytes have no recorded
+        // authentication. That legacy path must be refused without an
+        // explicit --allow-unsigned (review finding #5).
         before.artifact_sha256.clear();
         let undo_dir = root.join("var/lib/nawa/undo/demo");
         std::fs::create_dir_all(&undo_dir).unwrap();
@@ -2012,12 +2052,50 @@ mod tests {
             std::fs::copy(&v1, &cache).unwrap();
         }
 
-        rollback("demo", &root, &|_| Ok(()), false).unwrap();
-        assert_eq!(std::fs::read(root.join("usr/bin/demo")).unwrap(), b"v1");
+        let err = rollback("demo", &root, &|_| Ok(()), false).unwrap_err();
+        assert!(format!("{err:#}").contains("--allow-unsigned"), "{err:#}");
+        assert_eq!(std::fs::read(root.join("usr/bin/demo")).unwrap(), b"v2");
         assert_eq!(
             Db::new(&root).entry("demo").unwrap().unwrap().version,
-            "1.0"
+            "2.0"
         );
+
+        // the explicit flag accepts the legacy cache archive, recorded
+        // as unauthenticated provenance with a real digest from now on
+        rollback_with_allow_unsigned("demo", &root, &|_| Ok(()), false, true).unwrap();
+        assert_eq!(std::fs::read(root.join("usr/bin/demo")).unwrap(), b"v1");
+        let entry = Db::new(&root).entry("demo").unwrap().unwrap();
+        assert_eq!(entry.version, "1.0");
+        assert!(!entry.artifact_sha256.is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn provenance_failure_fails_the_install() {
+        // Regression (review finding #5): record_artifact failures used to
+        // only warn, silently demoting the install to a digest-less
+        // legacy record. Now the install must fail before files move.
+        let base = tmpdir("provenance-failure");
+        let root = base.join("root");
+        let pkg = make_pkg(&base, "demo", "1.0", &[("/usr/bin/demo", b"v1")]);
+        let digest = crate::fetch::sha256_of_file(&pkg).unwrap();
+        // squat on the provenance sidecar path with a directory so
+        // recording provenance cannot succeed
+        let prov_path = crate::adapters::artifact::provenance_path(&root, &digest).unwrap();
+        std::fs::create_dir_all(&prov_path).unwrap();
+
+        let err = install_archive(
+            &pkg,
+            &root,
+            false,
+            true,
+            None,
+            crate::adapters::db::InstallReason::Explicit,
+        )
+        .unwrap_err();
+        assert!(format!("{err:#}").contains("provenance"), "{err:#}");
+        assert!(!root.join("usr/bin/demo").exists());
+        assert!(Db::new(&root).entry("demo").unwrap().is_none());
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -2056,7 +2134,7 @@ mod tests {
 
         // Undo the rollback: v2 is restored and the original record is marked
         // undone. The compensating record now owns the previous-slot truth.
-        crate::undo::history_undo(&root, original, true).unwrap();
+        crate::undo::history_undo(&root, original, true, false).unwrap();
         assert_eq!(std::fs::read(root.join("usr/bin/demo")).unwrap(), b"v2");
         assert_eq!(
             Db::new(&root).entry("demo").unwrap().unwrap().version,

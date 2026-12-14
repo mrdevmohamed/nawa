@@ -277,6 +277,20 @@ pub(crate) fn apply_undo(
     recorder: &mut crate::transaction::context::RecorderHandle<'_>,
     force: bool,
 ) -> Result<Vec<AppliedStep>> {
+    apply_undo_with_allow_unsigned(root, plan, recorder, force, false)
+}
+
+/// [`apply_undo`] with the operator's explicit `--allow-unsigned`
+/// decision, required only to restore an object that has a recorded
+/// digest but no provenance record (nothing says how its bytes were
+/// ever authenticated — review finding #5).
+pub(crate) fn apply_undo_with_allow_unsigned(
+    root: &Path,
+    plan: &UndoPlan,
+    recorder: &mut crate::transaction::context::RecorderHandle<'_>,
+    force: bool,
+    allow_unsigned: bool,
+) -> Result<Vec<AppliedStep>> {
     let db = crate::adapters::db::Db::new(root);
     let mut applied = Vec::new();
     for step in &plan.steps {
@@ -344,7 +358,7 @@ pub(crate) fn apply_undo(
                     .and_then(|object| {
                         let reason = crate::adapters::db::InstallReason::parse(&step.reason)
                             .unwrap_or(crate::adapters::db::InstallReason::Explicit);
-                        restore_object(root, &object, digest, reason, file_journal)
+                        restore_object(root, &object, digest, reason, file_journal, allow_unsigned)
                     })
                 {
                     failure = Some(format!("{error:#}"));
@@ -400,15 +414,29 @@ pub(crate) fn apply_undo(
     Ok(applied)
 }
 
-/// Restore one object through the ordinary installer, honouring the recorded
-/// authentication kind (roadmap §4.7 rules apply here too).
+/// Restore one object through the installer, honouring the recorded
+/// authentication kind (roadmap §4.7 rules apply here too). The exact
+/// bytes are pinned by digest and the recorded authentication is carried
+/// through, so provenance is never downgraded by re-running the
+/// standalone-archive policy. An object with no provenance record is
+/// refused unless the operator explicitly passed --allow-unsigned; an
+/// unknown authentication kind is always refused.
 fn restore_object(
     root: &Path,
     object: &Path,
     digest: &str,
     reason: crate::adapters::db::InstallReason,
     file_journal: Option<crate::install::FileJournalId>,
+    allow_unsigned: bool,
 ) -> Result<()> {
+    let opts = crate::install::InstallOpts {
+        force: false,
+        allow_unsigned: false,
+        key: None,
+        reason,
+        pinned_sha: None,
+        file_journal,
+    };
     let prov = crate::adapters::artifact::load_provenance(root, digest)?;
     match prov.as_ref().map(|p| p.authentication.as_str()) {
         Some("signed-index") => {
@@ -416,14 +444,7 @@ fn restore_object(
             crate::install::install_archive_from_index_proof(
                 object,
                 root,
-                crate::install::InstallOpts {
-                    force: false,
-                    allow_unsigned: false,
-                    key: None,
-                    reason,
-                    pinned_sha: None,
-                    file_journal,
-                },
+                opts,
                 crate::install::IndexProofOpts {
                     expected_sha256: digest,
                     proof: None,
@@ -433,41 +454,63 @@ fn restore_object(
         }
         Some("detached-signature") => {
             crate::install::verify_retained_detached_proof(root, digest)?;
-            crate::install::install_archive_pinned(
+            crate::install::install_archive_verified(
                 object,
                 root,
-                crate::install::InstallOpts {
-                    force: false,
-                    allow_unsigned: true,
-                    key: None,
-                    reason,
-                    pinned_sha: Some(digest),
-                    file_journal,
-                },
+                opts,
+                digest,
+                crate::install::InstallAuth::Detached { trusted: true },
             )?;
             Ok(())
         }
-        _ => {
-            crate::install::install_archive_pinned(
+        Some("local-build") => {
+            crate::install::install_archive_verified(
                 object,
                 root,
-                crate::install::InstallOpts {
-                    force: false,
-                    allow_unsigned: true,
-                    key: None,
-                    reason,
-                    pinned_sha: Some(digest),
-                    file_journal,
-                },
+                opts,
+                digest,
+                crate::install::InstallAuth::LocalBuild,
             )?;
             Ok(())
         }
+        Some("unsigned-bootstrap") => {
+            // Recorded as accepted unauthenticated at install time (an
+            // explicit --allow-unsigned then); restoring the exact
+            // pinned bytes introduces nothing new.
+            crate::install::install_archive_verified(
+                object,
+                root,
+                opts,
+                digest,
+                crate::install::InstallAuth::Detached { trusted: false },
+            )?;
+            Ok(())
+        }
+        None => {
+            if !allow_unsigned {
+                bail!(
+                    "no provenance record for artifact {digest} — undo refused\n(pass --allow-unsigned to restore it unauthenticated)"
+                );
+            }
+            crate::nawa_warn!(
+                "restoring artifact {digest} with no provenance record because --allow-unsigned was specified"
+            );
+            crate::install::install_archive_verified(
+                object,
+                root,
+                opts,
+                digest,
+                crate::install::InstallAuth::Detached { trusted: false },
+            )?;
+            Ok(())
+        }
+        Some(other) => bail!("unsupported provenance authentication {other:?}"),
     }
 }
 
 /// `nawa history undo <ID>`: plan, confirm, then apply as a new transaction
 /// linked to the original. Returns Ok(()) even when the user declined.
-pub(crate) fn history_undo(root: &Path, id: u64, yes: bool) -> Result<()> {
+pub(crate) fn history_undo(root: &Path, id: u64, yes: bool, allow_unsigned: bool) -> Result<()> {
     // main::run owns the exclusive database lock for history commands.
     // A second flock on another open file description would deadlock here.
     let plan = plan_undo(root, id)?;
@@ -511,7 +554,7 @@ pub(crate) fn history_undo(root: &Path, id: u64, yes: bool) -> Result<()> {
     let undo_id = op.tx().expect("history undo always records a transaction");
     let result = {
         let mut recorder = op.recorder();
-        apply_undo(root, &plan, &mut recorder, false)
+        apply_undo_with_allow_unsigned(root, &plan, &mut recorder, false, allow_unsigned)
     };
     match result {
         Ok(_) => {

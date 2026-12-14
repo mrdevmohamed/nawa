@@ -96,6 +96,7 @@ chmod +x %{pkgdir}/usr/bin/hello
             "--root",
             root.to_str().unwrap(),
             "install",
+            "--allow-unsigned",
             archive.to_str().unwrap(),
         ])
         .output()
@@ -150,6 +151,7 @@ fn remove_refuses_non_interactive_without_yes() {
         "--root",
         root.to_str().unwrap(),
         "install",
+        "--allow-unsigned",
         archive.to_str().unwrap(),
     ]);
 
@@ -361,6 +363,7 @@ fn deps_all_skips_installed_unless_include_installed() {
             "--root",
             root.to_str().unwrap(),
             "install",
+            "--allow-unsigned",
             archive.to_str().unwrap(),
         ])
         .output()
@@ -469,6 +472,7 @@ fn deps_lists_dependency_installed_older_than_its_recipe() {
             "--root",
             root.to_str().unwrap(),
             "install",
+            "--allow-unsigned",
             archive.to_str().unwrap(),
         ])
         .output()
@@ -672,6 +676,7 @@ fn update_from_repo_uses_binary_archive_and_rejects_stale_repo_versions() {
             "--root",
             root.to_str().unwrap(),
             "install",
+            "--allow-unsigned",
             v1_archive.to_str().unwrap(),
         ])
         .output()

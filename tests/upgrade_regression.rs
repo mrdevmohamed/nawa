@@ -40,6 +40,7 @@ fn upgrade_with_recipe_tree_actually_upgrades() {
             "--root",
             root.to_str().unwrap(),
             "install",
+            "--allow-unsigned",
             mkfake.to_str().unwrap(),
         ])
         .status()
@@ -65,6 +66,7 @@ fn upgrade_with_recipe_tree_actually_upgrades() {
             "--recipes",
             base.join("recipes").to_str().unwrap(),
             "upgrade",
+            "--allow-unsigned",
             "--repo",
             repo.to_str().unwrap(),
         ])

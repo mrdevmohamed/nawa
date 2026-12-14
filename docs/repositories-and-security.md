@@ -106,7 +106,9 @@ The locations manifest supplies the per-package archive URLs and recipe snapshot
 
 Treat package repositories and signing keys as security boundaries. A valid SHA-256 digest detects archive corruption, while a trusted signature authenticates the metadata that contains the digest.
 
-Do not use --allow-unsigned as a routine workaround. The precise behavior depends on whether trusted keys are configured and on the command being run. A repository index that is expired is rejected unless an explicit force option is used.
+Unsigned and self-signed content is refused by default, whether or not trusted keys are configured: an empty trust store is not consent, and the public key embedded in a signature file is self-asserted and never trusted. Only an explicit --allow-unsigned accepts such content, and it is then recorded as unauthenticated provenance, never as a trusted signature. The same rule covers repository indexes. Do not use --allow-unsigned as a routine workaround; seed /etc/nawa/trusted-keys (or use nawa trust) instead. A repository index that is expired is rejected unless an explicit force option is used.
+
+Rollback and history undo re-verify the recorded digest and authentication provenance before restoring. A legacy undo record with no artifact digest, or an artifact with no provenance record, is refused unless --allow-unsigned is passed to nawa rollback / nawa history undo. Installing a package fails if its artifact digest and provenance cannot be recorded, so new installs never silently fall back to that legacy state.
 
 ## Recipe synchronization
 

@@ -129,6 +129,10 @@ pub(crate) fn cmd_history(
         None => print_history(&ctx.root, limit.unwrap_or(20)),
         Some(HistoryCmd::List) => print_history(&ctx.root, limit.unwrap_or(20)),
         Some(HistoryCmd::Info { id }) => print_info(&ctx.root, id),
-        Some(HistoryCmd::Undo { id, yes }) => undo::history_undo(&ctx.root, id, yes),
+        Some(HistoryCmd::Undo {
+            id,
+            yes,
+            allow_unsigned,
+        }) => undo::history_undo(&ctx.root, id, yes, allow_unsigned),
     }
 }

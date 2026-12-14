@@ -29,10 +29,13 @@ test "$(stat -c %a "$KEYS/nawa.sec")" = 600
 A1=$(py_make demo 1.0 1 "v1")
 A2=$(py_make demo 2.0 1 "v2")
 
-echo "== 2. install unsigned v1 into a fresh root under umask 0002 =="
+echo "== 2. unsigned v1 into a fresh root: refused without --allow-unsigned =="
+# an empty trust store is not consent: unsigned installs need the flag
+if $NAWA install --root "$ROOT" "$A1" 2>/dev/null; then echo "FAIL: unsigned accepted into fresh root"; exit 1; fi
+echo "   (unsigned refused with no trust store: OK)"
 (
     umask 0002
-    "$NAWA" install --root "$ROOT" "$A1"
+    "$NAWA" install --allow-unsigned --root "$ROOT" "$A1"
 )
 grep -q v1 "$ROOT/usr/bin/demo"
 

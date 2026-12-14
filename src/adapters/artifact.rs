@@ -287,7 +287,8 @@ pub(crate) enum Authentication {
     /// Detached Ed25519 signature verified against a trusted (or explicitly
     /// pinned) key; the signature bytes and key fingerprint are retained.
     DetachedSignature,
-    /// Accepted without a trusted signature in bootstrap mode. This is *not*
+    /// Accepted without a trusted signature under an explicit
+    /// --allow-unsigned. This is *not*
     /// an authenticated artifact and must never be described as one.
     UnsignedBootstrap,
     /// Produced by a local source build. A digest alone is not a signature:
@@ -452,8 +453,14 @@ pub(crate) fn provenance_path(root: &Path, digest: &str) -> Result<PathBuf> {
 }
 
 /// Persist a provenance record next to its (already published) object.
-/// Idempotent: an existing identical record is left alone; a conflicting one
-/// is an error (the object store must never rewrite history).
+/// Idempotent: an existing record with the same authentication kind is
+/// left alone. The one permitted rewrite is an upgrade: bytes first
+/// accepted unauthenticated (`unsigned-bootstrap`, under an explicit
+/// --allow-unsigned) and later verified properly get the stronger
+/// record, so a later rollback can re-verify real proof instead of
+/// falling back to the legacy path. Every other conflict — including
+/// any downgrade — is an error: the object store must never rewrite
+/// history to claim less (or different) authentication than recorded.
 pub(crate) fn save_provenance(root: &Path, prov: &Provenance) -> Result<()> {
     let path = provenance_path(root, &prov.artifact_sha256)?;
     if path.exists() {
@@ -465,10 +472,16 @@ pub(crate) fn save_provenance(root: &Path, prov: &Provenance) -> Result<()> {
         {
             return Ok(());
         }
-        bail!(
-            "provenance record for {} already exists with different content — refusing to rewrite it",
-            prov.artifact_sha256
-        );
+        let upgrade_from_unsigned = existing.artifact_sha256 == prov.artifact_sha256
+            && existing.authentication == Authentication::UnsignedBootstrap.as_str()
+            && prov.authentication != Authentication::UnsignedBootstrap.as_str();
+        if !upgrade_from_unsigned {
+            bail!(
+                "provenance record for {} already exists with different content — refusing to rewrite it",
+                prov.artifact_sha256
+            );
+        }
+        // fall through: atomically replace the unsigned record below
     }
     if let Some(parent) = path.parent() {
         create_managed_dirs(parent)?;
@@ -760,6 +773,31 @@ mod tests {
         let mut other = prov.clone();
         other.authentication = "signed-index".into();
         assert!(save_provenance(&root, &other).is_err());
+        // and a downgrade to unsigned is refused too
+        let mut downgrade = prov.clone();
+        downgrade.authentication = "unsigned-bootstrap".into();
+        assert!(save_provenance(&root, &downgrade).is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn unsigned_provenance_upgrades_when_bytes_are_later_verified() {
+        let base = tmpdir("prov-upgrade");
+        let root = base.join("root");
+        let src = write_source(&base, b"xyz");
+        let (_, digest) = store_verified_copy(&root, &src, None).unwrap();
+        let unsigned = Provenance::new(Authentication::UnsignedBootstrap, &digest, 3);
+        save_provenance(&root, &unsigned).unwrap();
+        // the same bytes, now verified against a trusted signature
+        let signed = Provenance::new(Authentication::DetachedSignature, &digest, 3);
+        save_provenance(&root, &signed).unwrap();
+        assert_eq!(
+            load_provenance(&root, &digest)
+                .unwrap()
+                .unwrap()
+                .authentication,
+            "detached-signature"
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 

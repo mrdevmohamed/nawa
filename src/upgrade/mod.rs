@@ -127,11 +127,15 @@ pub(crate) struct RepoOutdated {
 /// Installed packages the repository has a newer version of, sorted by
 /// name. This is the candidate list `nawa upgrade` starts from, without
 /// dependency resolution — a read-only report.
-pub(crate) fn repo_outdated(root: &Path, repo_ref: &RepoRef) -> Result<Vec<RepoOutdated>> {
+pub(crate) fn repo_outdated(
+    root: &Path,
+    repo_ref: &RepoRef,
+    allow_unsigned: bool,
+) -> Result<Vec<RepoOutdated>> {
     let open = open_repo(
         root,
         repo_ref,
-        false,
+        allow_unsigned,
         false,
         RemoteCacheAccess::UserFallback,
     )?;
