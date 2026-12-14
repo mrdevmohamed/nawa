@@ -396,11 +396,13 @@ fn run_repo_command(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             ctx,
             &names,
             all,
-            isolation.as_deref(),
-            sources_only,
-            offline,
-            allow_degraded,
-            allow_unsigned,
+            &FetchOptions {
+                isolation: isolation.as_deref(),
+                sources_only,
+                offline,
+                allow_degraded,
+                allow_unsigned,
+            },
         ),
         Cmd::Recipe { action } => cmd_recipe(ctx, action),
         Cmd::Clean { category, dry_run } => {
