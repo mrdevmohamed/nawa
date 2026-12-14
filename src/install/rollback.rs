@@ -19,6 +19,7 @@ use crate::install::{
 /// Restore the version recorded in the undo log for `name`, refusing any
 /// restore source without recorded authentication evidence. See
 /// [`rollback_with_allow_unsigned`] for the explicit opt-in.
+#[cfg(test)]
 pub(crate) fn rollback(
     name: &str,
     root: &Path,

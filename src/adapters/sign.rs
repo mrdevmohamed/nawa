@@ -17,8 +17,8 @@
 //!    -> must match one of the trusted keys, else refuse
 //! 2. signature present + no trusted keys (self-signed archive)
 //!    -> refuse unless --allow-unsigned; the embedded key never makes
-//!       the archive trusted, so an accepted archive is recorded as
-//!       unsigned, not as detached-signature provenance
+//!    the archive trusted, so an accepted archive is recorded as
+//!    unsigned, not as detached-signature provenance
 //! 3. no signature -> refuse unless --allow-unsigned, whether or not
 //!    trusted keys are configured (an empty trust store is not consent)
 

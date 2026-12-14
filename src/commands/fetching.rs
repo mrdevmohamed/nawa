@@ -319,6 +319,7 @@ fn fetch_legacy_source(rec: &recipe::Recipe, ctx: &Ctx, cache_dir: &std::path::P
 }
 
 /// `nawa fetch` with its argument check: names or `--all`, never neither.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn cmd_fetch_checked(
     ctx: &Ctx,
     names: &[String],

@@ -1033,7 +1033,7 @@ mod tests {
             let _guard = lock::acquire(&root, lock::Mode::Exclusive)
                 .unwrap()
                 .unwrap();
-            install::install_archive(&old, &root, false, false, None, db::InstallReason::Explicit)
+            install::install_archive(&old, &root, false, true, None, db::InstallReason::Explicit)
                 .unwrap();
         }
         let new = replacement_archive(
@@ -1102,7 +1102,7 @@ mod tests {
     fn an_invalid_replacement_archive_cannot_remove_the_old_package() {
         let root = crate::testutil::tmpdir("package-relations-invalid-replacement");
         let old = replacement_archive(&root, "old", "");
-        install::install_archive(&old, &root, false, false, None, db::InstallReason::Explicit)
+        install::install_archive(&old, &root, false, true, None, db::InstallReason::Explicit)
             .unwrap();
         let new = replacement_archive(&root, "new", "");
         let mut operation = no_history();

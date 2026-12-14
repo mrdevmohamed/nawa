@@ -69,8 +69,8 @@ impl InstallAuth {
 /// Install a `.nawa.tar.zst` archive into `root`.
 ///
 /// * `force`            — overwrite files owned by other packages
-/// * `allow_unsigned`   — accept unsigned/self-signed archives unauthenticated
-///                        (without it they are refused, trust store or not)
+/// * `allow_unsigned`   — accept unsigned/self-signed archives
+///   unauthenticated (without it they are refused, trust store or not)
 /// * `key`              — verify signature against this pubkey instead of the trust store
 /// * `reason`           — "explicit" | "dependency" | "keep" (preserve old reason)
 pub(crate) fn install_archive(
@@ -344,9 +344,11 @@ pub(crate) use hooks::{exists_in_root, hook_needs_retry, resolve_in_root, retry_
 pub(crate) use journal::FileJournalId;
 pub(crate) use payload::install_archive_payload;
 pub(crate) use rollback::{
-    remove_package_with_linked, rollback, rollback_with_allow_unsigned,
-    verify_retained_detached_proof, verify_retained_index_proof,
+    remove_package_with_linked, rollback_with_allow_unsigned, verify_retained_detached_proof,
+    verify_retained_index_proof,
 };
+#[cfg(test)]
+pub(crate) use rollback::rollback;
 pub(crate) use step::{record_install_outcome, record_remove_outcome};
 
 #[cfg(test)]

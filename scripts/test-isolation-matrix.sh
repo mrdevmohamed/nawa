@@ -204,7 +204,7 @@ fi
 if [[ $level != none ]]; then
   # same builddir as above: the closure level needs the dependency archives
   # in <builddir>/out, and rebuild-check builds its two copies below it
-  nawa build probe --isolation "$level" "${degraded[@]}" --rebuild-check \
+  nawa build probe --isolation "$level" "${degraded[@]}" "${unsigned[@]}" --rebuild-check \
     > "$WORK/rebuild.log" 2>&1 \
     || { cat "$WORK/rebuild.log"; die "$level: --rebuild-check failed"; }
   grep -q 'rebuild-check: OK' "$WORK/rebuild.log" \

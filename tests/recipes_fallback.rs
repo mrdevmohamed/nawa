@@ -56,6 +56,24 @@ fn publish(d: &Path, rev: &str, version: &str) {
     .unwrap();
     let repo = d.join("repo");
     fs::create_dir_all(&repo).unwrap();
+    // sign the index and seed the trust store, like a Faseela image:
+    // an unsigned index is refused even with no trust store configured
+    let keys = d.join("keys");
+    if !keys.join("nawa.sec").exists() {
+        let o = Command::new(nawa_bin())
+            .args(["keygen", "--out", keys.to_str().unwrap()])
+            .env("NAWA_SYSCONFDIR", d.join("no-sysconf"))
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "keygen failed: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    }
+    let trust_dir = d.join("root/etc/nawa/trusted-keys");
+    fs::create_dir_all(&trust_dir).unwrap();
+    fs::copy(keys.join("nawa.pub"), trust_dir.join("nawa.pub")).unwrap();
     let o = Command::new(nawa_bin())
         .args([
             "repo-create",
@@ -66,6 +84,9 @@ fn publish(d: &Path, rev: &str, version: &str) {
             tree.to_str().unwrap(),
             "--recipes-rev",
             rev,
+            "--sign",
+            "--key",
+            keys.join("nawa.sec").to_str().unwrap(),
         ])
         .env("NAWA_SYSCONFDIR", d.join("no-sysconf"))
         .output()

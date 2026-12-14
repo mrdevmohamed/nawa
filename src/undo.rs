@@ -271,6 +271,7 @@ pub(crate) struct AppliedStep {
     pub failure: Option<String>,
 }
 
+#[cfg(test)]
 pub(crate) fn apply_undo(
     root: &Path,
     plan: &UndoPlan,
