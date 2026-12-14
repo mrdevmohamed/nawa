@@ -648,6 +648,118 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    #[test]
+    fn extract_rejects_hard_link_entries() {
+        // a hard link could alias a file outside the payload (e.g. a
+        // setuid binary or /etc/shadow) into the installed tree
+        let base = crate::testutil::tmpdir("archive-hardlink");
+        let a = base.join("hardlink.nawa.tar.zst");
+        {
+            let f = File::create(&a).unwrap();
+            let enc = zstd::Encoder::new(f, 3).unwrap();
+            let mut b = tar::Builder::new(enc);
+            let mut h = tar::Header::new_gnu();
+            h.set_entry_type(tar::EntryType::Link);
+            h.set_size(0);
+            h.set_mode(0o644);
+            h.set_link_name("/etc/shadow").unwrap();
+            h.set_cksum();
+            b.append_data(&mut h, "payload/evil", std::io::empty())
+                .unwrap();
+            b.into_inner().unwrap().finish().unwrap();
+        }
+        let out = base.join("out");
+        let err = extract(&a, &out).unwrap_err();
+        assert!(format!("{err:#}").contains("hard-link"), "{err:#}");
+        assert!(!out.join("evil").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn extract_skips_unknown_entries_and_requires_pkginfo() {
+        let base = crate::testutil::tmpdir("archive-unknown");
+        let build = |name: &str, entries: &[(&str, &[u8])]| {
+            let a = base.join(name);
+            let f = File::create(&a).unwrap();
+            let enc = zstd::Encoder::new(f, 3).unwrap();
+            let mut b = tar::Builder::new(enc);
+            for (path, body) in entries {
+                let mut h = tar::Header::new_gnu();
+                h.set_size(body.len() as u64);
+                h.set_mode(0o644);
+                h.set_cksum();
+                b.append_data(&mut h, path, *body).unwrap();
+            }
+            b.into_inner().unwrap().finish().unwrap();
+            a
+        };
+        // payload without .PKGINFO is not a package archive
+        let no_info = build("noinfo.nawa.tar.zst", &[("payload/usr/bin/x", b"x")]);
+        assert!(extract(&no_info, &base.join("out1")).is_err());
+        // entries outside payload/ and .PKGINFO are ignored, not extracted
+        let with_junk = build(
+            "junk.nawa.tar.zst",
+            &[
+                ("README", b"junk"),
+                (".PKGINFO", b"pkgname = t\n"),
+                ("payload/usr/bin/x", b"x"),
+            ],
+        );
+        let out = base.join("out2");
+        let got = extract(&with_junk, &out).unwrap();
+        assert!(got.pkginfo.contains("pkgname = t"));
+        assert_eq!(std::fs::read(out.join("usr/bin/x")).unwrap(), b"x");
+        assert!(!out.join("README").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn parse_pkginfo_tolerates_comments_and_equals_in_values() {
+        let map = parse_pkginfo(
+            "# comment\n\npkgname = first\npkgname = t\nsummary = a = b\nno-equals line\npkgver = 1.0\n",
+        )
+        .unwrap();
+        assert_eq!(map["pkgname"], "t", "later keys win");
+        assert_eq!(map["summary"], "a = b", "only the first = splits");
+        assert!(!map.contains_key("no-equals line"));
+        assert!(parse_pkginfo("pkgver = 1.0\n").is_err(), "pkgname required");
+        // pkgver itself is optional at this layer
+        assert!(parse_pkginfo("pkgname = t\n").is_ok());
+    }
+
+    #[test]
+    fn pkginfo_uint_defaults_and_hooks_emptiness() {
+        let map = parse_pkginfo("pkgname = t\npkgrel = 7\nsize = -3\n").unwrap();
+        assert_eq!(pkginfo_uint::<u32>(&map, "pkgrel", 1), 7);
+        assert_eq!(pkginfo_uint::<u32>(&map, "size", 1), 1, "negative defaults");
+        assert_eq!(pkginfo_uint::<u32>(&map, "absent", 1), 1);
+        assert!(Hooks::default().is_empty());
+        assert!(Hooks {
+            post_install: "  \n".into(),
+            ..Hooks::default()
+        }
+        .is_empty());
+        assert!(!Hooks {
+            pre_remove: "true".into(),
+            ..Hooks::default()
+        }
+        .is_empty());
+    }
+
+    #[test]
+    fn symlinked_parents_are_rejected_directly() {
+        let base = crate::testutil::tmpdir("archive-symparent");
+        std::fs::create_dir_all(base.join("real")).unwrap();
+        std::os::unix::fs::symlink("real", base.join("link")).unwrap();
+        assert!(reject_symlinked_parents(&base, Path::new("link/file")).is_err());
+        assert!(reject_symlinked_parents(&base, Path::new("real/file")).is_ok());
+        assert!(reject_symlinked_parents(&base, Path::new("file")).is_ok());
+        // a symlink as the final component is not a parent: allowed here,
+        // extract_entry_into decides what to do with the entry itself
+        assert!(reject_symlinked_parents(&base, Path::new("link")).is_ok());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     fn nix_chown(dir: &Path, uid: u32) {
         use std::os::unix::ffi::OsStrExt;
         for e in walkdir::WalkDir::new(dir).into_iter().flatten() {

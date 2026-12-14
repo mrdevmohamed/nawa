@@ -380,4 +380,46 @@ mod tests {
         let o = order(&["lib", "free"], vec![]);
         assert_eq!(o, ["lib", "free"]);
     }
+
+    #[test]
+    fn corrupt_run_dep_fails_closed_and_versioned_dep_keeps() {
+        // an unparseable recorded edge means nothing can be proven
+        // orphaned: autoremove must select nothing
+        let have = installed(vec![
+            pkg("app", false, &["lib>>1-1"]),
+            pkg("stale", true, &[]),
+        ]);
+        assert_eq!(orphans(&have, &BTreeMap::new(), false), Vec::<String>::new());
+        // a versioned requirement still keeps its package by name
+        let have = installed(vec![
+            pkg("app", false, &["lib>=1-1"]),
+            pkg("lib", true, &[]),
+            pkg("stale", true, &[]),
+        ]);
+        assert_eq!(orphans(&have, &BTreeMap::new(), false), ["stale"]);
+    }
+
+    #[test]
+    fn dependency_cycle_without_a_root_is_orphaned() {
+        // a and b need only each other and nothing explicit reaches them
+        let have = installed(vec![
+            pkg("app", false, &[]),
+            pkg("a", true, &["b"]),
+            pkg("b", true, &["a"]),
+        ]);
+        assert_eq!(orphans(&have, &BTreeMap::new(), false), ["a", "b"]);
+        assert!(orphans(&[], &BTreeMap::new(), false).is_empty());
+    }
+
+    #[test]
+    fn removal_order_versioned_self_and_outside_edges() {
+        // versioned edges order like plain ones
+        let o = order(&["lib", "app"], vec![("app", vec!["lib>=1-1"])]);
+        assert_eq!(o, ["app", "lib"]);
+        // a package depending on itself does not deadlock its own removal
+        assert_eq!(order(&["a"], vec![("a", vec!["a"])]), ["a"]);
+        // edges to packages outside the removal set are ignored
+        assert_eq!(order(&["a", "b"], vec![("a", vec!["ghost"])]), ["a", "b"]);
+        assert!(order(&[], vec![]).is_empty());
+    }
 }

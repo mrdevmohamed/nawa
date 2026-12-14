@@ -747,4 +747,92 @@ mod tests {
         assert!(verify_index_bytes(&changed, &index_path, &base, false).is_err());
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    #[test]
+    fn malformed_signature_files_are_rejected() {
+        let base = tmpdir("sign-malformed");
+        let (sec, pub_) = keygen(&base.join("keys")).unwrap();
+        let archive = fake_archive(&base, "legit-1.0-1", b"payload");
+        let good_sig = sign(&archive, &sec).unwrap();
+        let good = std::fs::read_to_string(&good_sig).unwrap();
+        let mut lines = good.lines();
+        let comment = lines.next().unwrap().to_string();
+        let sig_hex = lines.next().unwrap().to_string();
+        let pub_hex = lines.next().unwrap().to_string();
+        for (tag, body) in [
+            ("comment-only", format!("{comment}\n")),
+            ("bad-sig-hex", format!("{comment}\nzz\n{pub_hex}\n")),
+            // a 32-byte value where a 64-byte signature belongs
+            ("short-sig", format!("{comment}\n{pub_hex}\n{pub_hex}\n")),
+            ("bad-pub-hex", format!("{comment}\n{sig_hex}\nzz\n")),
+            ("empty", String::new()),
+        ] {
+            let p = base.join(format!("{tag}.sig"));
+            std::fs::write(&p, body).unwrap();
+            assert!(read_sig_file(&p).is_err(), "{tag}");
+        }
+        assert!(read_sig_file(&base.join("missing.sig")).is_err());
+        // key files: comments/blank lines and uppercase hex are accepted
+        // for a public key, a truncated secret key is not
+        let raw_pub = std::fs::read_to_string(&pub_).unwrap();
+        let decorated = base.join("decorated.pub");
+        std::fs::write(
+            &decorated,
+            format!("# signer\n\n{}\n", raw_pub.trim().to_uppercase()),
+        )
+        .unwrap();
+        assert_eq!(
+            load_verify_key(&decorated).unwrap().to_bytes(),
+            load_verify_key(&pub_).unwrap().to_bytes()
+        );
+        let short_sec = base.join("short.sec");
+        std::fs::write(&short_sec, "abcd\n").unwrap();
+        assert!(load_signing_key(&short_sec).is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn trust_store_skips_garbage_and_trust_validates_first() {
+        let base = tmpdir("sign-trust-garbage");
+        let (_sec, pub_) = keygen(&base.join("keys")).unwrap();
+        // a key file without the .pub suffix gains it in the store
+        let bare = base.join("mykey");
+        std::fs::copy(&pub_, &bare).unwrap();
+        let dest = trust(&bare, &base).unwrap();
+        assert_eq!(dest.file_name().unwrap(), "mykey.pub");
+        // garbage in the store is skipped, not fatal; non-.pub files are
+        // not keys at all
+        std::fs::write(trust_dir(&base).join("broken.pub"), "not hex\n").unwrap();
+        std::fs::copy(&pub_, trust_dir(&base).join("ignored.txt")).unwrap();
+        let keys = trusted_keys(&base).unwrap();
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].0, "mykey.pub");
+        // an invalid key is refused before anything is copied
+        let bad = base.join("badkey");
+        std::fs::write(&bad, "not hex\n").unwrap();
+        assert!(trust(&bad, &base).is_err());
+        assert!(!trust_dir(&base).join("badkey.pub").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn verify_bytes_and_standalone_missing_inputs() {
+        let base = tmpdir("sign-verify-bytes");
+        let (sec, pub_) = keygen(&base.join("keys")).unwrap();
+        let (_, other_pub) = keygen(&base.join("other")).unwrap();
+        let file = base.join("index.toml");
+        std::fs::write(&file, b"index-bytes").unwrap();
+        sign(&file, &sec).unwrap();
+        let sf = read_sig_file(&sig_path_for(&file)).unwrap();
+        let vk = load_verify_key(&pub_).unwrap();
+        verify_bytes(b"index-bytes", &vk, &sf.sig).unwrap();
+        assert!(verify_bytes(b"index-bytes!", &vk, &sf.sig).is_err());
+        let wrong = load_verify_key(&other_pub).unwrap();
+        assert!(verify_bytes(b"index-bytes", &wrong, &sf.sig).is_err());
+        // standalone verify names its missing inputs instead of passing
+        assert!(verify_standalone(&base.join("missing"), &base, None).is_err());
+        let unsigned = fake_archive(&base, "unsigned-1.0-1", b"x");
+        assert!(verify_standalone(&unsigned, &base, None).is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

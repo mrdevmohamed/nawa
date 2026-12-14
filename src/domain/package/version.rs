@@ -242,4 +242,51 @@ mod tests {
         assert_eq!(vercmp("1.0-1", "1.0"), Greater);
         assert_eq!(vercmp("1.0", "1.0-0"), Equal);
     }
+
+    #[test]
+    fn epoch_edges() {
+        check(&[
+            // an explicit zero epoch is the same as no epoch
+            ("0:1.0-1", "1.0-1", Equal),
+            // epoch leading zeros do not inflate it; the version decides
+            ("01:1.0", "1:9.9", Less),
+            // epoch dominates even a much larger version and release
+            ("2:0.1", "1:99.99-99", Greater),
+            ("1:1.0-1", "1.0-99", Greater),
+        ]);
+    }
+
+    #[test]
+    fn version_dominates_release() {
+        check(&[
+            ("2.0-1", "1.9-99", Greater),
+            // an alphabetic release suffix is a pre-release of that release
+            ("1.0-1a", "1.0-1", Less),
+            // the release is split at the LAST hyphen, and compares
+            // numerically (2 < 10, not lexicographically)
+            ("1.0-beta-2", "1.0-beta-10", Less),
+        ]);
+    }
+
+    #[test]
+    fn tilde_prerelease_and_alpha_case() {
+        check(&[
+            ("1.0~rc1", "1.0", Less),
+            ("1.0~rc1", "1.0~rc2", Less),
+            // alphabetic segments compare bytewise: uppercase sorts first
+            ("1.0A", "1.0a", Less),
+            ("1.0a", "1.0B", Greater),
+        ]);
+    }
+
+    #[test]
+    fn split_full_and_empty_versions() {
+        assert_eq!(split_full("2:1.0-beta-3"), ("2", "1.0-beta", "3"));
+        assert_eq!(split_full("1.0"), ("0", "1.0", "0"));
+        assert_eq!(split_full("1.0-"), ("0", "1.0", ""));
+        assert_eq!(vercmp("", ""), Equal);
+        assert_eq!(vercmp("", "0"), Less);
+        // a trailing hyphen leaves an empty release, older than rel 0
+        assert_eq!(vercmp("1.0-", "1.0"), Less);
+    }
 }
