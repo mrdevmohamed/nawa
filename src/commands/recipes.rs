@@ -239,12 +239,17 @@ fn section_scripts(rec: &recipe::Recipe) -> Vec<(&'static str, &str)> {
 }
 
 /// All `%{identifier}` placeholders of a script, deduplicated in order.
+/// `%%{...}` is the `Recipe::expand` escape for a literal `%{...}`, so it
+/// is not a placeholder and is never flagged here.
 fn placeholders(script: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let b = script.as_bytes();
     let mut i = 0;
     while i + 2 < b.len() {
-        if b[i] == b'%' && b[i + 1] == b'{' {
+        if b[i] == b'%' && b[i + 1] == b'%' && b[i + 2] == b'{' {
+            // Escaped placeholder: skip the `%%{`, mirroring `expand`.
+            i += 3;
+        } else if b[i] == b'%' && b[i + 1] == b'{' {
             let mut j = i + 2;
             while j < b.len()
                 && (b[j] == b'_' || b[j].is_ascii_alphanumeric())
@@ -303,9 +308,9 @@ mod tests {
         assert!(KNOWN_TOP_TABLES.contains(&"relations"));
         assert!(KNOWN_PACKAGE_KEYS.contains(&"name"));
         assert!(KNOWN_PACKAGE_KEYS.contains(&"sha256"));
-        // `%%{...}` is no escape here: `Recipe::expand` replaces inside it
-        // the same way, so the scanner flags it as a real placeholder too
+        // `%%{...}` escapes to a literal `%{...}` in `Recipe::expand`, so
+        // the scanner must not flag it as a real placeholder
         let ph = placeholders("a %{pkgdir} b %{nope} %{srcdir2} %{} %{1x} %%{escaped}");
-        assert_eq!(ph, vec!["pkgdir", "nope", "srcdir2", "escaped"]);
+        assert_eq!(ph, vec!["pkgdir", "nope", "srcdir2"]);
     }
 }

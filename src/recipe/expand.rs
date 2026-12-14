@@ -142,13 +142,14 @@ impl Recipe {
         let bytes = script.as_bytes();
         let mut i = 0;
         while i < bytes.len() {
-            // `%%{` escape: emit `%{` literally, skip the extra `%`
+            // `%%{` escape: emit `%{` literally and consume all three
+            // bytes, so the `{` is not copied a second time.
             if bytes[i] == b'%'
                 && bytes.get(i + 1) == Some(&b'%')
                 && bytes.get(i + 2) == Some(&b'{')
             {
                 out.push_str("%{");
-                i += 2;
+                i += 3;
                 continue;
             }
             // `%{key}` placeholder
