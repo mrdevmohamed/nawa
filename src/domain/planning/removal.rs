@@ -422,4 +422,63 @@ mod tests {
         assert_eq!(order(&["a", "b"], vec![("a", vec!["ghost"])]), ["a", "b"]);
         assert!(order(&[], vec![]).is_empty());
     }
+
+    #[test]
+    fn protected_packages_are_exact_name_matches() {
+        assert!(is_protected_package("nawa"));
+        assert!(is_protected_package("glibc"));
+        // names that merely contain or extend a protected name are
+        // ordinary packages, not the protected package itself
+        for name in [
+            "nawa-foo",
+            "glibc2",
+            "libglibc",
+            "x-nawa",
+            "nawa2",
+            "glibc-dev",
+            "na",
+            "glib",
+        ] {
+            assert!(!is_protected_package(name), "{name} must not be protected");
+        }
+    }
+
+    #[test]
+    fn protected_package_match_is_case_and_whitespace_sensitive() {
+        // package names are exact identifiers: no case folding, no
+        // trimming, so lookalikes never inherit protection (and a real
+        // protected package is only ever recorded under its exact name)
+        for name in [
+            "Nawa",
+            "NAWA",
+            "Glibc",
+            "GLIBC",
+            " nawa",
+            "nawa ",
+            "\tglibc",
+            "glibc\n",
+            "",
+            " ",
+            "\t\n",
+        ] {
+            assert!(!is_protected_package(name), "{name:?} must not be protected");
+        }
+    }
+
+    #[test]
+    fn autoremove_selects_similarly_named_unprotected_packages() {
+        // protection is by exact name only: similarly named dependency
+        // packages are still orphans when nothing needs them
+        let have = installed(vec![
+            pkg("nawa", true, &[]),
+            pkg("glibc", true, &[]),
+            pkg("nawa-foo", true, &[]),
+            pkg("glibc2", true, &[]),
+            pkg("libglibc", true, &[]),
+        ]);
+        assert_eq!(
+            orphans(&have, &BTreeMap::new(), false),
+            ["nawa-foo", "glibc2", "libglibc"]
+        );
+    }
 }
