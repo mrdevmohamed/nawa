@@ -332,7 +332,7 @@ pub(crate) fn parse_pkginfo(s: &str) -> Result<std::collections::HashMap<String,
         Some(n) => crate::adapters::db::validate_name(n)?,
     }
     if let Some(v) = map.get("pkgver") {
-        if !crate::adapters::db::valid_version(v) {
+        if !crate::domain::package::identity::valid_version(v) {
             anyhow::bail!(".PKGINFO has an invalid pkgver `{}`", v.escape_debug());
         }
     }

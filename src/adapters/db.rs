@@ -141,32 +141,11 @@ pub(crate) fn migrate_install_dates(root: &Path) -> Result<Vec<String>> {
     Ok(changed)
 }
 
-/// Package names become directory names (db, undo log, hooks) and parts of
-/// archive file names, so they must not be able to contain path syntax.
-/// Allowed: ASCII letters/digits and `+ _ . -`, starting with a letter/digit.
-pub(crate) fn valid_name(n: &str) -> bool {
-    let mut chars = n.chars();
-    match chars.next() {
-        Some(c) if c.is_ascii_alphanumeric() => {}
-        _ => return false,
-    }
-    n.len() <= 128 && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '_' | '.' | '-'))
-}
-
-/// Versions end up in file names too (`<name>-<ver>-<rel>.nawa.tar.zst`).
-pub(crate) fn valid_version(v: &str) -> bool {
-    let mut chars = v.chars();
-    match chars.next() {
-        Some(c) if c.is_ascii_alphanumeric() => {}
-        _ => return false,
-    }
-    v.len() <= 128
-        && chars
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '_' | '.' | '-' | '~' | ':'))
-}
-
+/// The anyhow-flavoured name check for callers that report errors: the
+/// rule itself lives in the domain (`domain::package::identity`), this
+/// adapter only turns a rejection into an error message.
 pub(crate) fn validate_name(n: &str) -> Result<()> {
-    if !valid_name(n) {
+    if !crate::domain::package::identity::valid_name(n) {
         bail!(
             "invalid package name `{}` (allowed: letters, digits and + _ . -)",
             n.escape_debug()
@@ -361,21 +340,6 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn names_with_path_syntax_are_rejected() {
-        for ok in ["gzip", "libstdc++", "python-mako", "a.b_c-1", "7zip"] {
-            assert!(valid_name(ok), "{ok}");
-        }
-        for bad in [
-            "", ".", "..", "../x", "a/b", "/etc", "-rf", ".hidden", "a b", "a\nb", "x\0y", "é",
-        ] {
-            assert!(!valid_name(bad), "{bad:?}");
-        }
-        assert!(!valid_name(&"a".repeat(129)));
-        assert!(valid_version("1.13") && valid_version("2.0.0~rc1") && valid_version("1:2.3"));
-        assert!(!valid_version("../1") && !valid_version("1/2") && !valid_version(""));
-    }
 
     #[test]
     fn db_refuses_traversal_names() {

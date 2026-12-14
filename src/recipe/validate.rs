@@ -62,7 +62,7 @@ impl Recipe {
         crate::domain::package::metadata::normalize_rundeps(&self.depends.run)
             .map_err(|e| anyhow::anyhow!("recipe {}: {e}", self.package.name))?;
         for dep in self.depends.build.iter().chain(&self.depends.check) {
-            if !crate::domain::package::relations::valid_name(dep) {
+            if !crate::domain::package::identity::valid_name(dep) {
                 bail!(
                     "recipe {} has invalid build/check dependency {dep:?}",
                     self.package.name
@@ -80,7 +80,7 @@ impl Recipe {
         }
         // names/versions become directory and archive file names
         crate::adapters::db::validate_name(&self.package.name)?;
-        if !crate::adapters::db::valid_version(&self.package.version) {
+        if !crate::domain::package::identity::valid_version(&self.package.version) {
             bail!(
                 "recipe {} has an invalid package.version `{}`",
                 self.package.name,

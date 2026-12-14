@@ -280,7 +280,7 @@ impl TransactionRecord {
 
 fn validate_state(id: u64, name: &str, kind: &str, state: &PackageState) -> Result<()> {
     if let Some(v) = &state.version {
-        if !v.is_empty() && !db::valid_version(v) {
+        if !v.is_empty() && !crate::domain::package::identity::valid_version(v) {
             bail!("transaction {id} has an invalid {kind}-version for {name}");
         }
     }
