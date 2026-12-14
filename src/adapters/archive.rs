@@ -297,7 +297,9 @@ fn safe_relative(rel: &Path) -> Result<()> {
 
 /// Refuse to extract below a directory that is (already) a symlink inside
 /// `root` — otherwise `a -> /etc` followed by `a/passwd` escapes the root.
-fn reject_symlinked_parents(root: &Path, rel: &Path) -> Result<()> {
+/// Shared with the source-tarball extractor's deferred hard links
+/// (`fetch::extract`), which materialise entries outside `unpack_in`.
+pub(crate) fn reject_symlinked_parents(root: &Path, rel: &Path) -> Result<()> {
     let mut cur = root.to_path_buf();
     if let Some(parent) = rel.parent() {
         for c in parent.components() {

@@ -350,12 +350,45 @@ fn unpack_tar_stream<R: Read>(reader: R, dest: &Path) -> Result<()> {
         if link.as_os_str().is_empty() || target.as_os_str().is_empty() {
             bail!("unsafe hard link path in source archive");
         }
+        if link == target {
+            // `fs::copy` onto itself (the fallback below) would truncate
+            // the very file being copied
+            bail!(
+                "hard link {} points at itself in source archive",
+                link.display()
+            );
+        }
+        // Deferred links are materialised outside `unpack_in`, so they do
+        // not get its symlink validation: a planted `a -> /outside` plus a
+        // hard link `a/pwn -> real` would create the file outside `dest`,
+        // and `stolen -> a/secret` would link (or copy) an outside file
+        // in. Apply the package extractor's check to both sides, before
+        // `create_dir_all` can create directories through the symlink.
+        crate::adapters::archive::reject_symlinked_parents(dest, &link)?;
+        crate::adapters::archive::reject_symlinked_parents(dest, &target)?;
         let from = dest.join(&target);
         let to = dest.join(&link);
+        // The final components must not be symlinks either: linking onto
+        // an existing symlink fails, and the copy fallback would then
+        // follow it and overwrite whatever it points at; a symlinked
+        // target would be read through by that same fallback.
+        for p in [&from, &to] {
+            if let Ok(md) = std::fs::symlink_metadata(p) {
+                if md.file_type().is_symlink() {
+                    bail!(
+                        "hard link {} -> {} involves a symlink in source archive",
+                        link.display(),
+                        target.display()
+                    );
+                }
+            }
+        }
         if let Some(parent) = to.parent() {
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("create {}", parent.display()))?;
         }
+        // re-check now that the parent chain exists in full
+        crate::adapters::archive::reject_symlinked_parents(dest, &link)?;
         // order-independent hard links; a missing target or an exotic
         // filesystem degrades to a plain copy, like bsdtar -H does not but
         // every build system expects to survive
@@ -384,4 +417,158 @@ fn sanitize_entry_path(p: &Path) -> Result<PathBuf> {
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    enum Entry {
+        File(&'static str, &'static [u8]),
+        Symlink(&'static str, PathBuf),
+        HardLink(&'static str, &'static str),
+    }
+
+    /// Write a plain tar holding `entries` and extract it into `dest`.
+    fn extract_entries(base: &Path, name: &str, entries: &[Entry]) -> Result<PathBuf> {
+        let tarball = base.join(format!("{name}.tar"));
+        {
+            let f = std::fs::File::create(&tarball).unwrap();
+            let mut b = tar::Builder::new(f);
+            for e in entries {
+                let mut h = tar::Header::new_gnu();
+                match e {
+                    Entry::File(path, body) => {
+                        h.set_size(body.len() as u64);
+                        h.set_mode(0o644);
+                        h.set_cksum();
+                        b.append_data(&mut h, path, *body).unwrap();
+                    }
+                    Entry::Symlink(path, target) => {
+                        h.set_entry_type(tar::EntryType::Symlink);
+                        h.set_size(0);
+                        h.set_mode(0o777);
+                        h.set_link_name(target).unwrap();
+                        h.set_cksum();
+                        b.append_data(&mut h, path, std::io::empty()).unwrap();
+                    }
+                    Entry::HardLink(path, target) => {
+                        // tar-rs names the hard-link typeflag `Link`
+                        h.set_entry_type(tar::EntryType::Link);
+                        h.set_size(0);
+                        h.set_mode(0o644);
+                        h.set_link_name(target).unwrap();
+                        h.set_cksum();
+                        b.append_data(&mut h, path, std::io::empty()).unwrap();
+                    }
+                }
+            }
+            b.finish().unwrap();
+        }
+        let dest = base.join(format!("{name}-out"));
+        extract_source_archive(&tarball, &dest)?;
+        Ok(dest)
+    }
+
+    fn test_base(tag: &str) -> PathBuf {
+        let base =
+            std::env::temp_dir().join(format!("nawa-extract-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        base
+    }
+
+    /// Regression (review finding #4): deferred hard links used to skip
+    /// the symlinked-parent check, so `a -> <outside>` followed by a hard
+    /// link under `a/` (or pointing into `a/`) escaped the staging dir.
+    #[test]
+    fn hard_link_through_symlinked_parent_is_rejected() {
+        let base = test_base("hardlink-escape");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("secret"), b"secret").unwrap();
+
+        // link side: `a/pwn -> real` would create <outside>/pwn
+        let r = extract_entries(
+            &base,
+            "link-side",
+            &[
+                Entry::Symlink("a", outside.clone()),
+                Entry::File("real", b"real"),
+                Entry::HardLink("a/pwn", "real"),
+            ],
+        );
+        assert!(r.is_err(), "hard link under a symlinked parent must fail");
+        assert!(!outside.join("pwn").exists(), "file escaped the dest dir");
+
+        // target side: `stolen -> a/secret` would link/copy <outside>/secret in
+        let r = extract_entries(
+            &base,
+            "target-side",
+            &[
+                Entry::Symlink("a", outside.clone()),
+                Entry::HardLink("stolen", "a/secret"),
+            ],
+        );
+        assert!(r.is_err(), "hard link into a symlinked parent must fail");
+        assert!(!base.join("target-side-out/stolen").exists());
+
+        // final component: `victim -> <outside>/target` already planted,
+        // then `victim -> real` — the copy fallback must not overwrite it
+        std::fs::write(outside.join("target"), b"original").unwrap();
+        let r = extract_entries(
+            &base,
+            "final-symlink",
+            &[
+                Entry::Symlink("victim", outside.join("target")),
+                Entry::File("real", b"real"),
+                Entry::HardLink("victim", "real"),
+            ],
+        );
+        assert!(r.is_err(), "hard link onto a symlink must fail");
+        assert_eq!(std::fs::read(outside.join("target")).unwrap(), b"original");
+
+        // a hard link pointing at itself must not truncate the file
+        let r = extract_entries(
+            &base,
+            "self-link",
+            &[Entry::File("real", b"real"), Entry::HardLink("real", "real")],
+        );
+        assert!(r.is_err(), "self hard link must fail");
+        assert_eq!(
+            std::fs::read(base.join("self-link-out/real")).unwrap(),
+            b"real"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn ordinary_hard_links_still_extract() {
+        use std::os::unix::fs::MetadataExt;
+        let base = test_base("hardlink-ok");
+        // target after the link (order independence) + a link in a
+        // not-yet-existing subdirectory
+        let dest = extract_entries(
+            &base,
+            "ok",
+            &[
+                Entry::HardLink("copy", "real"),
+                Entry::HardLink("sub/nested", "real"),
+                Entry::File("real", b"payload"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(dest.join("copy")).unwrap(), b"payload");
+        assert_eq!(
+            std::fs::read(dest.join("sub/nested")).unwrap(),
+            b"payload"
+        );
+        assert_eq!(
+            std::fs::metadata(dest.join("real")).unwrap().ino(),
+            std::fs::metadata(dest.join("copy")).unwrap().ino(),
+            "copy should be a real hard link, not a duplicate"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
