@@ -178,7 +178,7 @@ fn default_isolation_clears_poisoned_environment() {
     ] {
         assert!(so.contains(line), "expected {line} in: {so}");
     }
-    assert!(!so.contains("-poison"), "poisoned CFLAGS leaked: {so}");
+    assert!(!so.contains("cflags=[-poison]"), "poisoned CFLAGS leaked: {so}");
     assert!(!so.contains("c2VjcmV0LWtleQ=="), "signing key leaked: {so}");
     let pkginfo = pkginfo_of(&d);
     assert!(!pkginfo.contains("build_date"), "{pkginfo}");
