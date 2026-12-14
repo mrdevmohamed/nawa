@@ -269,9 +269,11 @@ mod tests {
     }
 
     #[test]
-    fn tilde_prerelease_and_alpha_case() {
+    fn tilde_suffix_and_alpha_case() {
         check(&[
-            ("1.0~rc1", "1.0", Less),
+            // unlike rpm, tilde has no pre-release meaning here: a
+            // non-letter continuation is newer, like `1.0+git5`
+            ("1.0~rc1", "1.0", Greater),
             ("1.0~rc1", "1.0~rc2", Less),
             // alphabetic segments compare bytewise: uppercase sorts first
             ("1.0A", "1.0a", Less),
