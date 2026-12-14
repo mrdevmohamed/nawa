@@ -362,3 +362,59 @@ fn outdated_and_selectable_upgrade_json() {
     );
     assert_eq!(o.status.code(), Some(1));
 }
+
+#[test]
+fn protected_packages_cannot_be_removed() {
+    let d = scratch("protected");
+    recipe(&d, "libs", "libcore", "1.0", "core library", &[]);
+    recipe(&d, "base", "glibc", "2.40", "C library", &["libcore"]);
+    recipe(&d, "base", "nawa", "1.0", "package manager", &[]);
+    recipe(&d, "apps", "app", "1.0", "an app", &[]);
+
+    let o = nawa(&d, &["install", "--yes", "glibc", "nawa", "app"]);
+    assert!(
+        o.status.success(),
+        "install:\n{}\n{}",
+        stdout(&o),
+        stderr(&o)
+    );
+
+    // nawa and glibc refuse removal through the machine API (the store
+    // path), even with --force, as a JSON error document
+    for name in ["nawa", "glibc"] {
+        let o = nawa(&d, &["remove", "--yes", "--force", "--json", name]);
+        assert_eq!(o.status.code(), Some(1), "remove {name}");
+        assert!(stdout(&o).trim().is_empty(), "stdout: {}", stdout(&o));
+        let e: serde_json::Value = serde_json::from_str(stderr(&o).trim()).unwrap();
+        assert_eq!(e["schema"], 1);
+        assert!(
+            e["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("protected core package"),
+            "remove {name}: {}",
+            stderr(&o)
+        );
+        assert!(d.join(format!("root/usr/share/{name}")).exists());
+    }
+
+    // a dependency a protected package requires is refused too
+    let o = nawa(&d, &["remove", "--yes", "--force", "libcore"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        stderr(&o).contains("`glibc` requires it"),
+        "{}",
+        stderr(&o)
+    );
+    assert!(d.join("root/usr/share/libcore").exists());
+
+    // ordinary removal still works
+    let o = nawa(&d, &["remove", "--yes", "app"]);
+    assert!(
+        o.status.success(),
+        "remove app:\n{}\n{}",
+        stdout(&o),
+        stderr(&o)
+    );
+    assert!(!d.join("root/usr/share/app").exists());
+}

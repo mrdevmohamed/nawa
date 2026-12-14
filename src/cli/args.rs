@@ -240,7 +240,8 @@ pub(crate) enum Cmd {
         /// unless that dependent is removed in the same invocation
         #[arg(required = true)]
         names: Vec<String>,
-        /// remove even if other packages depend on them
+        /// remove even if other packages depend on them (never overrides
+        /// protection of nawa/glibc or their dependencies)
         #[arg(long)]
         force: bool,
         /// show what would be removed, change nothing

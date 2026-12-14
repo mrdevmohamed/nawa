@@ -451,6 +451,21 @@ pub(crate) fn orphans(
     removal::orphans(&pkgs, &known_deps, build_deps)
 }
 
+/// Why removing `targets` must be refused, if it must: a target is a
+/// protected package (`nawa`/`glibc`) or one a protected package still
+/// requires. Thin adapter over `domain::planning::removal`.
+pub(crate) fn removal_refusal(targets: &[String], installed: &[Entry]) -> Option<String> {
+    let pkgs: Vec<InstalledPkg> = installed
+        .iter()
+        .map(|e| InstalledPkg {
+            name: e.name.clone(),
+            is_dependency: e.reason == "dependency",
+            run: e.run.clone(),
+        })
+        .collect();
+    removal::removal_refusal(targets, &pkgs)
+}
+
 /// Order `names` so that a package is removed before the packages it
 /// depends on (dependents first) — `remove` refuses to break a live
 /// dependency. Anything that cannot be ordered (a cycle) goes last.

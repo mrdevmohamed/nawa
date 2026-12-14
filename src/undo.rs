@@ -199,6 +199,16 @@ fn plan_step(
             digest: before.artifact_sha256.clone(),
         }
     };
+    // Undoing an install must never remove a protected package
+    // (nawa/glibc) or anything one of them requires.
+    if matches!(action, UndoAction::Remove) {
+        if let Some(refusal) = crate::application::features::package::plan::removal_refusal(
+            std::slice::from_ref(&change.name),
+            &db.installed()?,
+        ) {
+            bail!("cannot undo transaction {id}: {refusal}");
+        }
+    }
     let before_snapshot = before.clone();
     // preflight every required archive object right here, before the
     // first mutation (roadmap §5.9 step 8)
@@ -647,6 +657,48 @@ mod tests {
                 .map(|step| step.package.as_str())
                 .collect::<Vec<_>>(),
             vec!["curl", "zlib"]
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn undo_refuses_to_remove_protected_package() {
+        let base = tmpdir("protected-undo");
+        let root = base.join("root");
+        let glibc = entry("glibc", "2.40", &"c".repeat(64));
+        Db::new(&root)
+            .add(&glibc, &[], &Default::default())
+            .unwrap();
+        let record = crate::transaction::history::TransactionRecord {
+            schema: SCHEMA_VERSION,
+            id: 1,
+            command: "install".into(),
+            status: "completed".into(),
+            started_at: 1,
+            finished_at: Some(2),
+            duration_seconds: Some(1),
+            initiated_by: "uid:0".into(),
+            requested_packages: vec!["glibc".into()],
+            repository_ids: vec![],
+            package_changes: vec![PackageChange {
+                name: "glibc".into(),
+                action: "install".into(),
+                status: "committed".into(),
+                before: None,
+                after: Some(PackageState::from_entry(&glibc)),
+                source: "local-build".into(),
+                failure: None,
+                hook: None,
+            }],
+            undone_by: None,
+            undoes: None,
+            groups: vec![],
+        };
+        crate::transaction::history::write_record(&root, &record).unwrap();
+        let err = plan_undo(&root, 1).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("protected core package `glibc`"),
+            "{err:#}"
         );
         let _ = std::fs::remove_dir_all(&base);
     }
