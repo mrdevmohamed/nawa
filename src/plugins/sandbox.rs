@@ -211,7 +211,7 @@ fn pseudo_mount_aliases(mountinfo: &str) -> Vec<String> {
         let Some(raw_mountpoint) = fields.get(4) else {
             continue;
         };
-        let mountpoint = unescape_mountinfo(raw_mountpoint);
+        let mountpoint = crate::sandbox::mounts::unescape_mountinfo(raw_mountpoint);
         let path = Path::new(&mountpoint);
         if path == Path::new("/mnt") || !path.starts_with("/mnt") {
             continue;
@@ -226,13 +226,6 @@ fn pseudo_mount_aliases(mountinfo: &str) -> Vec<String> {
     aliases.sort();
     aliases.dedup();
     aliases
-}
-
-fn unescape_mountinfo(path: &str) -> String {
-    path.replace("\\040", " ")
-        .replace("\\011", "\t")
-        .replace("\\012", "\n")
-        .replace("\\134", "\\")
 }
 
 /// The sandbox spec for one plugin run: read-only root, no network, resource

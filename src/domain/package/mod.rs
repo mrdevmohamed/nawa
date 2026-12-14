@@ -5,6 +5,7 @@
 //! docs/design/package-metadata-chain.md), this module owns pure version
 //! comparison.
 
+pub(crate) mod identity;
 pub(crate) mod metadata;
 pub(crate) mod relations;
 pub(crate) mod version;

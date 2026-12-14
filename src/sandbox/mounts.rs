@@ -302,7 +302,11 @@ fn mountpoint_visible(exists: std::io::Result<bool>, path: &Path) -> Result<bool
     }
 }
 
-fn unescape_mountinfo(path: &str) -> String {
+/// Undo the octal escaping the kernel applies to paths in
+/// `/proc/self/mountinfo` (space, tab, newline and backslash become
+/// `\040`, `\011`, `\012` and `\134`). The single home for this pure
+/// helper; the plugin sandbox reuses it instead of keeping its own copy.
+pub(crate) fn unescape_mountinfo(path: &str) -> String {
     path.replace("\\040", " ")
         .replace("\\011", "\t")
         .replace("\\012", "\n")
@@ -721,6 +725,14 @@ pub(crate) fn setup_sys(spec: &SandboxSpec, at: &Path) -> Result<()> {
 mod tests {
     use super::super::spec::{BuildPaths, RootSpec};
     use super::*;
+
+    #[test]
+    fn mountinfo_paths_are_unescaped() {
+        assert_eq!(unescape_mountinfo("/mnt/plain"), "/mnt/plain");
+        assert_eq!(unescape_mountinfo(r"/mnt/with\040space"), "/mnt/with space");
+        assert_eq!(unescape_mountinfo(r"/mnt/a\011b\012c"), "/mnt/a\tb\nc");
+        assert_eq!(unescape_mountinfo(r"/mnt/back\134slash"), r"/mnt/back\slash");
+    }
 
     #[test]
     fn staged_device_bind_mounts_are_not_marked_read_only() {

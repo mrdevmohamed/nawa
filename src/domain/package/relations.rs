@@ -2,6 +2,7 @@
 //! One candidate per package is already selected by source/version policy; this
 //! module defines comparisons, not another dependency resolver.
 
+use super::identity::{valid_name, valid_version};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 
@@ -67,24 +68,6 @@ impl Requirement {
             _ => false,
         }
     }
-}
-
-pub(crate) fn valid_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 128
-        && name.as_bytes()[0].is_ascii_alphanumeric()
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"+_.-".contains(&b))
-}
-
-fn valid_version(version: &str) -> bool {
-    !version.is_empty()
-        && version.len() <= 128
-        && version.as_bytes()[0].is_ascii_alphanumeric()
-        && version
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"+_.-~:".contains(&b))
 }
 
 pub(crate) fn normalize_requirements(

@@ -299,7 +299,7 @@ pub(crate) fn inspect_archive_state(
     let name = info.get("pkgname").cloned().unwrap_or_default();
     let version = info.get("pkgver").cloned().unwrap_or_default();
     crate::adapters::db::validate_name(&name)?;
-    if !crate::adapters::db::valid_version(&version) {
+    if !crate::domain::package::identity::valid_version(&version) {
         bail!(
             "archive {} has an invalid package version {:?}",
             archive_path.display(),

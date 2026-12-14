@@ -38,7 +38,7 @@ fn default_priority() -> u32 {
 
 /// Validate a repository id: conservative identifier charset.
 pub(crate) fn validate_repo_id(id: &str) -> Result<()> {
-    if !crate::adapters::db::valid_name(id) {
+    if !crate::domain::package::identity::valid_name(id) {
         bail!("invalid repository id {id:?} (letters, digits, + _ . - only)");
     }
     Ok(())

@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 /// Group ids become file names under `var/lib/nawa/groups/installed/`, so
 /// they use the same conservative alphabet as package names.
 pub(crate) fn validate_group_id(id: &str) -> Result<()> {
-    if !crate::adapters::db::valid_name(id) {
+    if !crate::domain::package::identity::valid_name(id) {
         bail!(
             "invalid group id `{}` (allowed: letters, digits and + _ . -)",
             id.escape_debug()
