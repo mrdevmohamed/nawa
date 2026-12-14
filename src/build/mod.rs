@@ -291,7 +291,17 @@ fn lookup_build_cache(
     toolchain_identity: &[(&'static str, String)],
     host_toolchain_identity: &[(&'static str, String)],
 ) -> Result<CacheLookup> {
-    if !(opts.use_cache && opts.isolation >= Isolation::Env) {
+    if opts.use_cache && opts.isolation < Isolation::Env {
+        // a `none` build inherits the caller's environment, so its
+        // inputs are not fully described by the build id — say so
+        // instead of silently ignoring --use-cache
+        crate::nawa_warn!(
+            "--use-cache is ignored at --isolation none (the inherited \
+             environment is not part of the build identity); use env or above"
+        );
+        return Ok((None, None));
+    }
+    if !opts.use_cache {
         return Ok((None, None));
     }
     let mut closure_known = None;

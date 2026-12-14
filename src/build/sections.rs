@@ -6,6 +6,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use super::buildenv::{Isolation, SECRET_ENV_VARS};
 use super::sandbox::SandboxCfg;
 use super::{BuildOpts, CheckMode, FAIL_TAIL_LINES};
 use crate::recipe::{ExpandCtx, Recipe};
@@ -109,10 +110,17 @@ pub(crate) fn run_section(
         crate::sandbox::parent_sync(&child, sock);
         child
     } else {
-        Command::new("bash")
-            .args(["-e", "-c", &wrapped])
-            .current_dir(srcdir)
-            .envs(envs.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+        let mut cmd = Command::new("bash");
+        cmd.args(["-e", "-c", &wrapped]).current_dir(srcdir);
+        // At `env` and above the section receives *only* the whitelist
+        // in `envs` (buildenv.rs) — never nawa's own environment. At
+        // `none` the environment is inherited by design, but the
+        // signing-key variables are stripped at every level: recipe
+        // code must not learn where (or what) the signing key is.
+        if opts.isolation >= Isolation::Env {
+            cmd.env_clear();
+        }
+        cmd.envs(envs.iter().map(|(k, v)| (k.as_str(), v.as_str())))
             .env("NAWA_JOBS", ctx.jobs.to_string())
             .env("NAWA_PKGDIR", &ctx.pkgdir)
             .env("NAWA_SRCDIR", &ctx.srcdir)
@@ -131,9 +139,11 @@ pub(crate) fn run_section(
                     .map(|a| ("NAWA_ASSETSDIR", a.to_string_lossy().into_owned())),
             )
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .spawn()
-            .context("failed to spawn bash")?
+            .stdout(Stdio::piped());
+        for secret in SECRET_ENV_VARS {
+            cmd.env_remove(secret);
+        }
+        cmd.spawn().context("failed to spawn bash")?
     };
 
     let mut reader = BufReader::new(child.stdout.take().context("no stdout pipe")?);

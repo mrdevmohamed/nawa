@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased — build isolation defaults (security)
+
+- Build sections no longer inherit nawa's environment by default: the
+  default isolation level is now `env` (was `none`), and the `env`
+  whitelist is actually enforced — the non-sandbox section runner now
+  clears the environment before applying the whitelist, so a poisoned
+  or stray variable in the caller's environment (e.g. `CFLAGS`) cannot
+  leak into a build. Profile compiler flags are the only source of
+  `CFLAGS`/`CXXFLAGS`/`LDFLAGS`; values in nawa's own environment are
+  ignored. `--isolation none` remains available as an explicit opt-in
+  (profile `[build] isolation` and `--isolation` still win over the
+  default; Faseela CI already passes `--isolation sandbox`).
+- The signing-key variables `NAWA_SIGN_KEY`, `NAWA_KEYS_DIR` and
+  `NAWA_SIGN_KEY_B64` are stripped from build-section environments at
+  every isolation level, including `none`, and can never enter the
+  whitelist via a profile or fetch table. Recipe code running as root
+  no longer learns where — or what — the signing key is.
+- Archives are normalised at every isolation level, including `none`:
+  `.PKGINFO` always records `source_date_epoch` and `build_id` instead
+  of a wall-clock `build_date`. `--use-cache` at `--isolation none` now
+  warns that it is ignored instead of silently doing nothing.
+
 ## Unreleased — machine API (`--json`) for the Faseela store
 
 - Dry-run plans no longer need write access to the package database:

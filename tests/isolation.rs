@@ -119,6 +119,107 @@ printf '%s|%s|%s' "$CFLAGS" "$LC_ALL" "$NAWA_JOBS" > %{pkgdir}/usr/bin/seen
     let _ = fs::remove_dir_all(&d);
 }
 
+/// Build with a poisoned parent environment: compiler flags, a custom
+/// marker, and every signing-key variable set on the nawa process.
+fn build_poisoned(dir: &Path, after: &[&str]) -> Output {
+    let mut c = nawa();
+    c.env("CFLAGS", "-poison")
+        .env("NAWA_POISON", "poison")
+        .env("NAWA_SIGN_KEY", "/keys/nawa.sec")
+        .env("NAWA_KEYS_DIR", "/keys")
+        .env("NAWA_SIGN_KEY_B64", "c2VjcmV0LWtleQ==")
+        .args(["--root", dir.join("target-root").to_str().unwrap()])
+        .args(["--recipes", dir.join("recipes").to_str().unwrap()])
+        .args(["--builddir", dir.join("build").to_str().unwrap()])
+        .args(["--profiles", dir.join("profiles").to_str().unwrap()])
+        .arg("-v")
+        .args(["build", "probe"])
+        .args(after);
+    c.output().unwrap()
+}
+
+const POISON_RECIPE: &str = r#"
+[package]
+name = "probe"
+version = "1.0"
+
+[build]
+compile = """
+printf 'cflags=[%s]\n' "${CFLAGS:-}"
+printf 'poison=[%s]\n' "${NAWA_POISON:-}"
+printf 'sign_key=[%s]\n' "${NAWA_SIGN_KEY:-}"
+printf 'keys_dir=[%s]\n' "${NAWA_KEYS_DIR:-}"
+printf 'sign_key_b64=[%s]\n' "${NAWA_SIGN_KEY_B64:-}"
+"""
+install = """
+mkdir -p %{pkgdir}/usr/bin
+printf 'probe\n' > %{pkgdir}/usr/bin/probe
+"""
+"#;
+
+/// Regression (#2/#3): the default isolation level is `env`, and the
+/// whitelist is enforced — a poisoned parent environment (CFLAGS,
+/// signing-key variables, anything else) is not visible to build
+/// sections unless the user explicitly opts into `none`.
+#[test]
+fn default_isolation_clears_poisoned_environment() {
+    let d = scratch("poison-default");
+    write_recipe(&d, POISON_RECIPE);
+    // no --isolation flag: the default must be env
+    let o = build_poisoned(&d, &[]);
+    assert!(o.status.success(), "{}", out_str(&o));
+    let so = String::from_utf8_lossy(&o.stdout);
+    for line in [
+        "cflags=[]",
+        "poison=[]",
+        "sign_key=[]",
+        "keys_dir=[]",
+        "sign_key_b64=[]",
+    ] {
+        assert!(so.contains(line), "expected {line} in: {so}");
+    }
+    assert!(!so.contains("-poison"), "poisoned CFLAGS leaked: {so}");
+    assert!(!so.contains("c2VjcmV0LWtleQ=="), "signing key leaked: {so}");
+    let pkginfo = pkginfo_of(&d);
+    assert!(!pkginfo.contains("build_date"), "{pkginfo}");
+    assert!(pkginfo.contains("source_date_epoch = "), "{pkginfo}");
+    assert!(pkginfo.contains("build_id = "), "{pkginfo}");
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// Regression (#3): even explicit `--isolation none` (inherit the
+/// environment) never exposes the signing-key variables, archives are
+/// still normalised, and `--use-cache` is refused loudly, not silently.
+#[test]
+fn none_isolation_strips_signing_keys_and_normalises_archive() {
+    let d = scratch("poison-none");
+    write_recipe(&d, POISON_RECIPE);
+    let o = build_poisoned(&d, &["--isolation", "none", "--use-cache"]);
+    assert!(o.status.success(), "{}", out_str(&o));
+    let so = String::from_utf8_lossy(&o.stdout);
+    // `none` inherits by design...
+    assert!(so.contains("cflags=[-poison]"), "{so}");
+    assert!(so.contains("poison=[poison]"), "{so}");
+    // ...but the signing-key variables are always stripped
+    for line in ["sign_key=[]", "keys_dir=[]", "sign_key_b64=[]"] {
+        assert!(so.contains(line), "expected {line} in: {so}");
+    }
+    assert!(!so.contains("c2VjcmV0LWtleQ=="), "signing key leaked: {so}");
+    assert!(
+        out_str(&o).contains("--use-cache is ignored at --isolation none"),
+        "{}",
+        out_str(&o)
+    );
+    let pkginfo = pkginfo_of(&d);
+    assert!(
+        !pkginfo.contains("build_date"),
+        "archives are normalised even at none: {pkginfo}"
+    );
+    assert!(pkginfo.contains("source_date_epoch = "), "{pkginfo}");
+    assert!(pkginfo.contains("build_id = "), "{pkginfo}");
+    let _ = fs::remove_dir_all(&d);
+}
+
 #[test]
 fn env_level_rebuild_check_is_reproducible() {
     let d = scratch("repro");
