@@ -31,7 +31,7 @@ The corresponding environment variables and configuration-file settings are docu
 | nawa update [NAME...] | Update installed packages whose recipe versions are newer. Defaults to building from source. |
 | nawa outdated [--from recipes\|repo] | List installed packages with a newer version: from the local recipes, or from the binary repository with --from repo. |
 | nawa upgrade [NAME...] | Upgrade installed packages from a configured binary repository; with names, only those (plus required dependencies). |
-| nawa remove NAME... | Remove installed packages in one transaction, dependents first. --dry-run shows the plan and changes nothing. |
+| nawa remove NAME... | Remove installed packages in one transaction, dependents first. --dry-run shows the plan and changes nothing. `nawa` and `glibc` (and anything they require) are protected and cannot be removed, even with --force. |
 | nawa autoremove | Remove dependencies that are no longer needed. |
 | nawa rollback NAME | Restore a package version recorded in its rollback state. Asks for confirmation unless --yes; --dry-run (or -n) shows what would be rolled back and changes nothing. A legacy record with no artifact digest/provenance is refused unless --allow-unsigned is passed. |
 

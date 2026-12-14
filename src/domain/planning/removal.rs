@@ -6,12 +6,79 @@
 use crate::domain::package::relations::Requirement;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-/// Core packages that must remain installed for Nawa and the target system to work.
+/// The only packages protected from removal: the package manager itself
+/// and the C library every dynamically linked program needs. Removing
+/// either leaves the system unusable and unrecoverable through nawa.
 ///
 /// This is deliberately independent of installed dependency metadata: old or
 /// incomplete package records must not make these packages look removable.
+/// Upgrading/reinstalling them stays allowed — only removal is refused.
+pub(crate) const PROTECTED_PACKAGES: [&str; 2] = ["nawa", "glibc"];
+
 pub(crate) fn is_protected_package(name: &str) -> bool {
-    matches!(name, "nawa" | "glibc")
+    PROTECTED_PACKAGES.contains(&name)
+}
+
+/// Installed run-dependency closure of the protected packages, mapped to
+/// the protected package that (transitively) requires each entry. The
+/// protected packages themselves are not included. Removing anything in
+/// this map would break a protected package just as surely as removing
+/// the protected package itself, so it is refused the same way.
+pub(crate) fn protected_dependency_closure(
+    installed: &[InstalledPkg],
+) -> BTreeMap<String, String> {
+    let installed_names: HashSet<&str> = installed.iter().map(|e| e.name.as_str()).collect();
+    let by_name: HashMap<&str, &InstalledPkg> =
+        installed.iter().map(|e| (e.name.as_str(), e)).collect();
+    let mut closure: BTreeMap<String, String> = BTreeMap::new();
+    for root in PROTECTED_PACKAGES {
+        let Some(root_pkg) = by_name.get(root) else {
+            continue;
+        };
+        let mut stack: Vec<String> = root_pkg
+            .run
+            .iter()
+            .filter_map(|d| Requirement::parse(d).ok().map(|r| r.name))
+            .filter(|d| installed_names.contains(d.as_str()))
+            .collect();
+        while let Some(n) = stack.pop() {
+            if is_protected_package(&n) || closure.contains_key(&n) {
+                continue;
+            }
+            closure.insert(n.clone(), root.to_string());
+            if let Some(e) = by_name.get(n.as_str()) {
+                stack.extend(
+                    e.run
+                        .iter()
+                        .filter_map(|d| Requirement::parse(d).ok().map(|r| r.name))
+                        .filter(|d| installed_names.contains(d.as_str())),
+                );
+            }
+        }
+    }
+    closure
+}
+
+/// Why removing `targets` must be refused, if it must: a target is a
+/// protected package, or an installed protected package still requires
+/// it (directly or transitively). `--force` never overrides this.
+pub(crate) fn removal_refusal(targets: &[String], installed: &[InstalledPkg]) -> Option<String> {
+    for name in targets {
+        if is_protected_package(name) {
+            return Some(format!(
+                "cannot remove protected core package `{name}`; it is required for a usable Faseela system"
+            ));
+        }
+    }
+    let closure = protected_dependency_closure(installed);
+    for name in targets {
+        if let Some(root) = closure.get(name) {
+            return Some(format!(
+                "cannot remove `{name}`; protected core package `{root}` requires it"
+            ));
+        }
+    }
+    None
 }
 
 /// One installed package as the removal planner sees it.
@@ -53,9 +120,11 @@ pub(crate) fn orphans(
     let by_name: HashMap<&str, &InstalledPkg> =
         installed.iter().map(|e| (e.name.as_str(), e)).collect();
     let mut keep: BTreeSet<String> = BTreeSet::new();
+    // Protected packages are roots whatever their recorded reason: their
+    // whole dependency closure stays, even if nothing else needs it.
     let mut stack: Vec<String> = installed
         .iter()
-        .filter(|e| !e.is_dependency)
+        .filter(|e| !e.is_dependency || is_protected_package(&e.name))
         .map(|e| e.name.clone())
         .collect();
     while let Some(n) = stack.pop() {
@@ -201,6 +270,47 @@ mod tests {
             ["stale"],
             "core packages stay protected even when their dependency records are empty"
         );
+    }
+
+    #[test]
+    fn autoremove_keeps_protected_dependency_closure() {
+        // nawa/glibc recorded as dependencies with deps of their own:
+        // neither they nor anything they require may be orphaned
+        let have = installed(vec![
+            pkg("nawa", true, &["libnawa"]),
+            pkg("libnawa", true, &["libbase"]),
+            pkg("libbase", true, &[]),
+            pkg("glibc", true, &["linux-api-headers"]),
+            pkg("linux-api-headers", true, &[]),
+            pkg("stale", true, &[]),
+        ]);
+        assert_eq!(orphans(&have, &BTreeMap::new(), true), ["stale"]);
+    }
+
+    #[test]
+    fn removal_refusal_covers_protected_and_their_dependencies() {
+        let have = installed(vec![
+            pkg("nawa", false, &["libnawa"]),
+            pkg("libnawa", true, &["libbase"]),
+            pkg("libbase", true, &[]),
+            pkg("glibc", false, &[]),
+            pkg("app", false, &["libbase"]),
+        ]);
+        let refuse = |targets: &[&str]| {
+            removal_refusal(
+                &targets.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+                &have,
+            )
+        };
+        assert!(refuse(&["nawa"]).unwrap().contains("protected"));
+        assert!(refuse(&["glibc"]).unwrap().contains("protected"));
+        // direct and transitive dependencies of a protected package
+        assert!(refuse(&["libnawa"]).unwrap().contains("`nawa` requires"));
+        assert!(refuse(&["libbase"]).unwrap().contains("`nawa` requires"));
+        // a protected target anywhere in the set refuses the whole set
+        assert!(refuse(&["app", "glibc"]).is_some());
+        // ordinary packages stay removable
+        assert_eq!(refuse(&["app"]), None);
     }
 
     #[test]

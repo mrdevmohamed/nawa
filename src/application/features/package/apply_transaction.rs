@@ -445,6 +445,13 @@ fn install_one(
         metadata
             .verify_installed(&package, &projected)
             .map_err(anyhow::Error::msg)?;
+        // A replacement may never retire a protected package (nawa/glibc)
+        // or anything one of them requires.
+        let replacement_names: Vec<String> =
+            replacements.iter().map(|r| r.name.clone()).collect();
+        if let Some(refusal) = plan::removal_refusal(&replacement_names, &db.installed()?) {
+            bail!("{refusal}");
+        }
         // Validate the complete removal set before its first side effect.
         for replacement in &replacements {
             let current = db

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased — protected core packages
+
+- `nawa` and `glibc` cannot be removed: `nawa remove` (including
+  `--force`, `--dry-run` and the `--json` machine API the store uses)
+  refuses them and anything an installed protected package requires,
+  directly or transitively. `autoremove` treats them as roots, so
+  their dependency closure is never orphaned; group removal, package
+  replacement and `history undo` likewise cannot retire them.
+  Upgrading or reinstalling them is unaffected.
+
 ## Unreleased — build isolation defaults (security)
 
 - Build sections no longer inherit nawa's environment by default: the

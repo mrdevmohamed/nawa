@@ -160,8 +160,10 @@ lines and the command exits non-zero.
 
 Several packages in one invocation, one transaction, dependents
 first. Every name is validated before anything is removed: an unknown
-or protected package, or a dependent outside the removal set (without
-`--force`), refuses the whole invocation.
+a protected package (`nawa`/`glibc`) or a package one of them
+requires (even with `--force`), or a dependent outside the removal
+set (without `--force`), refuses the whole invocation with a JSON
+error document.
 
 ```json
 {"schema":1,"command":"remove","dry_run":true,

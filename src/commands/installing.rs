@@ -1008,9 +1008,10 @@ pub(crate) fn install_archive_file(
 
 /// `nawa remove NAME... [--dry-run] [--json]`: remove one or more
 /// installed packages in a single transaction, dependents first. Every
-/// name is validated before anything is removed: an unknown or protected
-/// package, or a dependent outside the removal set (without `--force`),
-/// refuses the whole invocation.
+/// name is validated before anything is removed: an unknown package, a
+/// protected package (`nawa`/`glibc`) or one it requires (even with
+/// `--force`), or a dependent outside the removal set (without
+/// `--force`), refuses the whole invocation.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn cmd_remove(
     ctx: &Ctx,
@@ -1036,9 +1037,12 @@ pub(crate) fn cmd_remove(
         if !by_name.contains_key(name.as_str()) {
             bail!("`{name}` is not installed");
         }
-        if crate::domain::planning::removal::is_protected_package(name) {
-            bail!("cannot remove protected core package `{name}`; it is required for a usable Faseela system");
-        }
+    }
+    // Protected packages (nawa/glibc) and anything they require are
+    // refused before any plan is shown or applied — `--force`, `--json`
+    // (the store path) and `--dry-run` make no difference.
+    if let Some(refusal) = plan::removal_refusal(&targets, &installed) {
+        bail!("{refusal}");
     }
     let target_set: std::collections::HashSet<&str> = targets.iter().map(|n| n.as_str()).collect();
     // dependents that are NOT being removed in the same invocation
